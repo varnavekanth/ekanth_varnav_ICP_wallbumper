@@ -86,9 +86,11 @@ class Player(Sprite):
         # set the starting velocity and position of the player
         self.vel = vec(0,0)
         self.acc = vec(0,0)
-        self.pos = vec(x*TILESIZE,y*TILESIZE)
+        # position the player in the center of the spawn tile
+        self.pos = vec(x*TILESIZE + TILESIZE/2, y*TILESIZE + TILESIZE/2)
         # make the player's hit rect match its starting position
         self.hit_rect.center = self.pos
+        self.rect.center = self.pos
         # set up the variables used for player animation
         self.last_update = 0
         self.current_frame = 0
@@ -431,3 +433,21 @@ class Mob(Sprite):
         collide_with_walls(self, self.game.all_walls, 'y')
         # make the sprite's rect match with its hit rect
         self.rect.center = self.hit_rect.center
+
+class Portal(Sprite):
+    def __init__(self, game, x, y):
+        # ad the portal to the all sprites and all portals groups
+        self.groups = game.all_sprites, game.all_portals
+        Sprite.__init__(self, self.groups)
+        self.game = game
+        # create a purple square to represent the portal
+        self.image = pg.Surface((TILESIZE, TILESIZE))
+        self.image.fill(PURPLE)
+        self.rect = self.image.get_rect()
+        # set the portal's position based on its tile on the map
+        self.vx, self.vy = 0,0
+        self.x = x*TILESIZE
+        self.y = y*TILESIZE
+        self.rect.x = self.x
+        self.rect.y = self.y
+        print("portal initialized...")

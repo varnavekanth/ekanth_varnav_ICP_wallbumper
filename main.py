@@ -51,6 +51,12 @@ class Game:
         self.clock = pg.time.Clock()
         self.high_score = 0
         self.score = 0
+        # create a list of the levels in the game
+        self.levels = ['level1.txt', 'level2.txt']
+        # keep track of which level the player is on
+        self.current_level = 0
+        # keep track of whether the player has completed the game
+        self.game_completed = False
 
     def load_data(self, map):
         # get the folder that the game is located in
@@ -83,14 +89,15 @@ class Game:
                 print("high score not read...")
 
     def new(self):
-        # set up a new game and load the level
-        self.load_data('level1.txt')
+        # load the map for the player's current level
+        self.load_data(self.levels[self.current_level])
         # create the different sprite groups used in the game
         self.all_sprites = pg.sprite.Group()
         self.all_walls = pg.sprite.Group()
         self.all_coins = pg.sprite.Group()
         self.all_mobs = pg.sprite.Group()
         self.all_particles = pg.sprite.Group()
+        self.all_portals = pg.sprite.Group()
         # go through each tile in the map and create the correct sprite
         for row, tiles in enumerate(self.map.data):
             for col, tile, in enumerate(tiles):
@@ -100,11 +107,23 @@ class Game:
                     Mob(self, col, row)
                 if tile == 'C':
                     Coin(self, col, row)
+                if tile == 'E':
+                    Portal(self, col, row)
         # go through the map again and create the player
         for row, tiles in enumerate(self.map.data):
             for col, tile, in enumerate(tiles):
                 if tile == 'P':
                     self.player = Player(self, col, row)
+
+    def next_level(self):
+        # check if there is another level to load
+        if self.current_level < len(self.levels) - 1:
+            # move to the next level and load its map
+            self.current_level += 1
+            self.new()
+        else:
+            # mark the game as completed if there are no more levels
+            self.game_completed = True
     
     def run(self):
         # uses events that happen to influence how it's drawn
@@ -142,8 +161,17 @@ class Game:
         self.screen.blit(text_surface, text_rect)
 
     def update(self):
-        # update every sprite in the all sprites group
-        self.all_sprites.update()
+        # stop updating sprites once the game has been completed
+        if not self.game_completed:
+            # update every sprite in the all sprites group
+            self.all_sprites.update()
+            # check if the player has collided with a portal
+            hits = pg.sprite.spritecollide(
+                self.player, self.all_portals, False, collide_hit_rect
+            )
+            # load the next level if the player touches a portal
+            if hits:
+                self.next_level()
 
     def draw(self):
         # draws the background and the sprites
@@ -155,6 +183,11 @@ class Game:
         self.draw_text(f"Coins:{self.player.coins}", 24, WHITE, WIDTH/2, HEIGHT/7)
         self.draw_text(f"Score:{self.score}", 24, WHITE, WIDTH/2, HEIGHT/8.7)
         self.draw_text(f"High Score:{self.high_score}", 24, WHITE, WIDTH/2, HEIGHT/12)
+        # display the player's current level
+        self.draw_text(f"Level: {self.current_level + 1}", 24, WHITE, WIDTH/2, 32)
+        # display a message when all levels have been completed
+        if self.game_completed:
+            self.draw_text("Game Completed!", 48, WHITE, WIDTH/2, HEIGHT/ 2)
         pg.display.flip()
 
 # create the game when this file is run directly
