@@ -440,9 +440,11 @@ class Portal(Sprite):
         self.groups = game.all_sprites, game.all_portals
         Sprite.__init__(self, self.groups)
         self.game = game
-        # create a purple square to represent the portal
-        self.image = pg.Surface((TILESIZE, TILESIZE))
-        self.image.fill(PURPLE)
+        # load the spritesheet and the portal's animation frames
+        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
+        self.load_images()
+        # use the first portal frame as the starting image
+        self.image = self.idle_frames[0]
         self.rect = self.image.get_rect()
         # set the portal's position based on its tile on the map
         self.vx, self.vy = 0,0
@@ -450,4 +452,27 @@ class Portal(Sprite):
         self.y = y*TILESIZE
         self.rect.x = self.x
         self.rect.y = self.y
+        # set up the variables used for portal animation
+        self.last_update = 0
+        self.current_frame = 0
         print("portal initialized...")
+
+    def load_images(self):
+        # load the two frames used for the portal's animation
+        self.idle_frames = [
+            self.spritesheet.get_image(256, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(288, 0, TILESIZE, TILESIZE)
+        ]
+
+    def animate(self):
+        # get the current time so we can control the speed of the animation
+        now = pg.time.get_ticks()
+        # change to the next portal frame every 350 milliseconds
+        if now - self.last_update > 350:
+            self.last_update = now
+            self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
+            self.image = self.idle_frames[self.current_frame]
+
+    def update(self):
+        # animate the portal
+        self.animate()
