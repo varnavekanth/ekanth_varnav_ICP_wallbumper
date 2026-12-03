@@ -215,10 +215,17 @@ class Player(Sprite):
             # create particles at the coin's position
             for i in range(10):
                 p = Particle(self.game, hits[0].rect.centerx, hits[0].rect.centery)
-            # add one coin to the player's coin count
-            self.coins += 1
+            # add the number of coins collected to the player's coin count
+            self.coins += len(hits)
             self.game.pickup_snd.play()
-            self.game.score += 100
+            # save teh score before adding points
+            old_score = self.game.score
+            # increase the score based on the number of coins collected
+            self.game.score += 100 * len(hits)
+            # flash the score if it reaches or passes a multiple of 1000
+            if self.game.score // 1000 > old_score // 1000:
+                self.game.score_flash_start = pg.time.get_ticks()
+                self.game.score_flashing = True
         # check for collisions in the x direction
         self.hit_rect.centerx = self.pos.x
         collide_with_walls(self, self.game.all_walls, 'x')
@@ -251,6 +258,23 @@ class Wall(Sprite):
         self.rect.y = self.y
         print("wall initialized...")
 
+class HUDTile(Sprite):
+    def __init__(self, game, x, y):
+        # add the HUD tile to the all sprites group
+        self.groups = game.all_sprites
+        Sprite.__init__(self, self.groups)
+        self.game = game
+        # load the HUD tile visual from the spritesheet
+        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
+        self.image = self.spritesheet.get_image(320, 0, TILESIZE, TILESIZE)
+        self.rect = self.image.get_rect()
+        # set the tile's position based on its tile on the map
+        self.x = x * TILESIZE
+        self.y = y * TILESIZE
+        self.rect.x = self.x
+        self.rect.y = self.y
+
+
 class Particle(Sprite):
     def __init__(self, game, x, y):
         # add the particle to the all sprites and all particles groups
@@ -273,7 +297,7 @@ class Particle(Sprite):
     def update(self):
         # update the particle's pos based on its velocity
         self.pos += self.vel * self.speed * self.game.dt
-        # use the countdown to eliminate particles after 2 seconds
+        # use the countdown to eliminate particles after 250 milliseconds
         if pg.time.get_ticks() - self.countdown.event_time > 250:
             self.kill()
             print("im dead")
@@ -436,7 +460,7 @@ class Mob(Sprite):
 
 class Portal(Sprite):
     def __init__(self, game, x, y):
-        # ad the portal to the all sprites and all portals groups
+        # add the portal to the all sprites and all portals groups
         self.groups = game.all_sprites, game.all_portals
         Sprite.__init__(self, self.groups)
         self.game = game

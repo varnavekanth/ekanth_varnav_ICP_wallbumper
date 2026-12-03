@@ -51,6 +51,9 @@ class Game:
         self.clock = pg.time.Clock()
         self.high_score = 0
         self.score = 0
+        # keep track of the score flashing animation
+        self.score_flash_start = 0
+        self.score_flashing = False
         # create a list of the levels in the game
         self.levels = ['level1.txt', 'level2.txt']
         # keep track of which level the player is on
@@ -101,6 +104,8 @@ class Game:
         # go through each tile in the map and create the correct sprite
         for row, tiles in enumerate(self.map.data):
             for col, tile, in enumerate(tiles):
+                if tile == 'H':
+                    HUDTile(self, col, row)
                 if tile == '1':
                     Wall(self, col, row)
                 if tile == 'M':
@@ -151,7 +156,7 @@ class Game:
 
     def draw_text(self, text, size, color, x, y):
         # find the arial font and create it at the given site
-        font_name = pg.font.match_font('arial')
+        font_name = pg.font.match_font('impact')
         font = pg.font.Font(font_name, size)
         # turn the text into a surface that pygame can draw
         text_surface = font.render(text, True, color)
@@ -179,12 +184,24 @@ class Game:
         # the last lines in this method are drawn on top
         self.screen.fill(BGCOLOR)
         self.all_sprites.draw(self.screen)
-        self.draw_text(f"Frames per second:{1/self.dt}", 24, WHITE, WIDTH/2, HEIGHT/4)
-        self.draw_text(f"Coins:{self.player.coins}", 24, WHITE, WIDTH/2, HEIGHT/7)
-        self.draw_text(f"Score:{self.score}", 24, WHITE, WIDTH/2, HEIGHT/8.7)
-        self.draw_text(f"High Score:{self.high_score}", 24, WHITE, WIDTH/2, HEIGHT/12)
-        # display the player's current level
-        self.draw_text(f"Level: {self.current_level + 1}", 24, WHITE, WIDTH/2, 32)
+        # draw the level number and high score
+        self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, WIDTH/6, 32)
+        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 24, WHITE, WIDTH/2, 32)
+        # use white as the default score color
+        score_color = WHITE
+        # flash the score gold twice when a multiple of 1000 is reached
+        if self.score_flashing:
+            elapsed = pg.time.get_ticks() - self.score_flash_start
+            if elapsed < 175:
+                score_color = GOLD
+            elif elapsed < 350:
+                score_color = WHITE
+            elif elapsed < 525:
+                score_color = GOLD
+            else:
+                self.score_flashing = False
+        # draw the score using the current color
+        self.draw_text(f"SCORE: {self.score:06d}", 24, score_color, WIDTH*5/6, 32)
         # display a message when all levels have been completed
         if self.game_completed:
             self.draw_text("Game Completed!", 48, WHITE, WIDTH/2, HEIGHT/ 2)
