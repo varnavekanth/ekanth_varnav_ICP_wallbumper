@@ -67,6 +67,23 @@ class Game:
         self.levels_button = pg.Rect(WIDTH/2 - 150, 550, 300, 80)
         self.back_button = pg.Rect(WIDTH/2 - 150, 660, 300, 80)
         self.continue_button = pg.Rect(WIDTH/2 - 150, 440, 300, 80)
+        # keep track of which level the player selected
+        self.selected_level = 0
+        # create the buttons for the level selector
+        self.level_buttons = []
+        for row in range(5):
+            for col in range(4):
+                self.level_buttons.append(
+                    pg.Rect(90 + col*160, 240 + row*100, 140, 80)
+                )
+        # create the back button for the level selector
+        self.levels_back_button = pg.Rect(WIDTH/2 - 150, 820, 300, 80)
+        # create the rectangle for confirmation popups
+        self.confirm_panel = pg.Rect(80, 332, 640, 360)
+        # create the buttons used in the confirmation popups
+        self.yes_button = pg.Rect(180, 580, 200, 70)
+        self.no_button = pg.Rect(420, 580, 200, 70)
+        self.ok_button = pg.Rect(300, 580, 200, 70)
         # load the sprite sheet for the menu background
         self.game_dir = path.dirname(__file__)
         self.img_dir = path.join(self.game_dir, 'images')
@@ -114,10 +131,17 @@ class Game:
                 # print a mesasge if the high score cannot be read
                 print("high score not read...")
 
-    def start_game(self):
+    def level_exists(self, level):
+        # check if the level is in the list of levels
+        if 0 <= level < len(self.levels):
+            # check if the level's map file actually exists
+            return path.isfile(path.join(self.game_dir, self.levels[level]))
+        return False
+
+    def start_game(self, level=0):
         # reset the player's score and level number
         self.score = 0
-        self.current_level = 0
+        self.current_level = level
         self.game_completed = False
         # reset the score flashing animation
         self.score_flashing = False
@@ -203,8 +227,29 @@ class Game:
                         self.game_state = "levels"
                 # return from the levels screen
                 elif self.game_state == "levels":
-                    if self.back_button.collidepoint(event.pos):
+                    if self.levels_back_button.collidepoint(event.pos):
                         self.game_state = "start"
+                    else:
+                        for i, button in enumerate(self.level_buttons):
+                            if button.collidepoint(event.pos):
+                                # remember which level was selected
+                                self.selected_level = i
+                                # display the appropriate group
+                                if self.level_exists(i):
+                                    self.game_state = "confirm_level"
+                                else:
+                                    self.game_state = "missing_level"
+                                break
+                # check the buttons on the level confirmation popup
+                elif self.game_state == "confirm_level":
+                    if self.yes_button.collidepoint(event.pos):
+                        self.start_game(self.selected_level)
+                    elif self.no_button.collidepoint(event.pos):
+                        self.game_state = "levels"
+                # allow the player to close the unavailble level popup
+                elif self.game_state == "missing_level":
+                    if self.ok_button.collidepoint(event.pos):
+                        self.game_state = "levels"
                 # continue to the next level
                 elif self.game_state == "level_complete":
                     if self.continue_button.collidepoint(event.pos):
@@ -233,7 +278,7 @@ class Game:
             for x in range(0, WIDTH, TILESIZE):
                 self.screen.blit(self.menu_tile, (x, y))
 
-    def draw_button(self, button, text):
+    def draw_button(self, button, text, text_size=36, text_color=WHITE):
         # check where the mouse is located
         mouse_pos = pg.mouse.get_pos()
         # change the button's color when the mouse is hovering over it
@@ -244,8 +289,23 @@ class Game:
         # draw the button and its outline
         pg.draw.rect(self.screen, color, button)
         pg.draw.rect(self.screen, WHITE, button, 2)
-        # display the text in the center of the button
-        self.draw_text(text, 36, WHITE, button.centerx, button.y + 15)
+        # create the button's text
+        font_name = pg.font.match_font('impact')
+        font = pg.font.Font(font_name, text_size)
+        text_surface = font.render(text, True, text_color)
+        text_rect = text_surface.get_rect()
+        # center the text inside the button
+        text_rect.center = button.center
+        self.screen.blit(text_surface, text_rect)
+
+    def draw_popup(self, panel):
+        # create a transparent surface to darken the screen
+        shade = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+        shade.fill((0, 0, 0, 175))
+        self.screen.blit(shade, (0,0))
+        # draw the popup and its outline
+        pg.draw.rect(self.screen, (35, 35, 35), panel)
+        pg.draw.rect(self.screen, WHITE, panel, 3)
 
     def draw_start_screen(self):
         # draw the background
@@ -259,12 +319,40 @@ class Game:
         self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 28, WHITE, WIDTH/2, 870)
 
     def draw_levels_screen(self):
-        # draw the background
+        # draw the background and title
         self.draw_menu_background()
-        # display the title
-        self.draw_text("LEVELS", 64, WHITE, WIDTH/2, 180)
+        self.draw_text("LEVELS", 64, WHITE, WIDTH/2, 100)
+        # draw each of the 20 level buttons
+        for i, button in enumerate(self.level_buttons):
+            # use white text for levels that exist
+            if self.level_exists(i):
+                text_color = WHITE
+            else:
+                text_color = SILVER
+            self.draw_button(button, str(i + 1), 36, text_color)
         # allow the player to return to the start screen
-        self.draw_button(self.back_button, "BACK")
+        self.draw_button(self.levels_back_button, "BACK")
+
+    def draw_level_confirmation(self):
+        # draw the level selector behind the popup
+        self.draw_levels_screen()
+        self.draw_popup(self.confirm_panel)
+        # display the selected level and confirmation message
+        self.draw_text(f"LEVEL {self.selected_level + 1}", 48, WHITE, WIDTH/2, 365)
+        self.draw_text("Do you want to start at this level?", 30, WHITE, WIDTH/2, 465)
+        # draw the confirmation buttons
+        self.draw_button(self.yes_button, "YES")
+        self.draw_button(self.no_button, "NO")
+
+    def draw_missing_level(self):
+        # draw the level selector behind the popup
+        self.draw_levels_screen()
+        self.draw_popup(self.confirm_panel)
+        # tell the player that the selected level does not exist
+        self.draw_text("This level does not exist yet.", 32, WHITE, WIDTH/2, 410)
+        self.draw_text("Please select another level.", 30, WHITE, WIDTH/2, 460)
+        # allow the player to close the popup
+        self.draw_button(self.ok_button, "OK")
 
     def draw_level_complete_screen(self):
         # draw the menu background
@@ -344,6 +432,10 @@ class Game:
             self.draw_start_screen()
         elif self.game_state == "levels":
             self.draw_levels_screen()
+        elif self.game_state == "confirm_level":
+            self.draw_level_confirmation()
+        elif self.game_state == "missing_level":
+            self.draw_missing_level()
         elif self.game_state == "playing":
             self.draw_game()
         elif self.game_state == "level_complete":
