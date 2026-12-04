@@ -218,7 +218,7 @@ class Player(Sprite):
             # add the number of coins collected to the player's coin count
             self.coins += len(hits)
             self.game.pickup_snd.play()
-            # save teh score before adding points
+            # save the score before adding points
             old_score = self.game.score
             # increase the score based on the number of coins collected
             self.game.score += 100 * len(hits)
@@ -459,9 +459,13 @@ class Mob(Sprite):
         self.rect.center = self.hit_rect.center
 
 class Portal(Sprite):
-    def __init__(self, game, x, y):
-        # add the portal to the all sprites and all portals groups
-        self.groups = game.all_sprites, game.all_portals
+    def __init__(self, game, x, y, is_exit=True):
+        # add exit portals to the portal collision group
+        if is_exit:
+            self.groups = game.all_sprites, game.all_portals
+        else:
+            # spawn portals are only used for visuals
+            self.groups = game.all_sprites
         Sprite.__init__(self, self.groups)
         self.game = game
         # load the spritesheet and the portal's animation frames

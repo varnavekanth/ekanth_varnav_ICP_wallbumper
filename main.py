@@ -55,11 +55,33 @@ class Game:
         self.score_flash_start = 0
         self.score_flashing = False
         # create a list of the levels in the game
-        self.levels = ['level1.txt', 'level2.txt']
+        self.levels = ['level1.txt', 'level2.txt', 'level3.txt']
         # keep track of which level the player is on
         self.current_level = 0
         # keep track of whether the player has completed the game
         self.game_completed = False
+        # keep track of which screen is currently being displayed
+        self.game_state = "start"
+        # creates rectangles for the menu buttons
+        self.play_button = pg.Rect(WIDTH/2 - 150, 440, 300, 80)
+        self.levels_button = pg.Rect(WIDTH/2 - 150, 550, 300, 80)
+        self.back_button = pg.Rect(WIDTH/2 - 150, 660, 300, 80)
+        self.continue_button = pg.Rect(WIDTH/2 - 150, 440, 300, 80)
+        # load the sprite sheet for the menu background
+        self.game_dir = path.dirname(__file__)
+        self.img_dir = path.join(self.game_dir, 'images')
+        self.spritesheet = Spritesheet(path.join(self.img_dir, "sprite_sheet.png"))
+        # use the HUD texture as the temporary menu background
+        self.menu_tile = self.spritesheet.get_image(320, 0, TILESIZE, TILESIZE)
+        # load the saved high score before gameplay begins
+        self.game_save_file = path.join(self.game_dir, "highscore.txt")
+        try:
+            with open(self.game_save_file, 'r') as file:
+                self.high_score = int(file.read())
+        except (FileNotFoundError, ValueError):
+            self.high_score = 0
+        # keep track of the score at the beginning of each level
+        self.level_start_score = 0
 
     def load_data(self, map):
         # get the folder that the game is located in
@@ -72,8 +94,9 @@ class Game:
         self.pickup_snd = pg.mixer.Sound(path.join(self.snd_dir, "coin.wav"))
         self.jump_sound = pg.mixer.Sound(path.join(self.snd_dir, "jump.wav"))
         self.collide_snd = pg.mixer.Sound(path.join(self.snd_dir, "impact.wav"))
-        # reduce the volume of the wall impact sound
-        self.collide_snd.set_volume(0.4)
+        # reduce the volume of the wall impact and jump sounds
+        self.collide_snd.set_volume(0.2)
+        self.jump_sound.set_volume(0.7)
         # load the map from the map file
         self.map = Map(path.join(self.game_dir, map))
         # create the high score file if it does not already exist
@@ -91,9 +114,23 @@ class Game:
                 # print a mesasge if the high score cannot be read
                 print("high score not read...")
 
+    def start_game(self):
+        # reset the player's score and level number
+        self.score = 0
+        self.current_level = 0
+        self.game_completed = False
+        # reset the score flashing animation
+        self.score_flashing = False
+        self.score_flash_start = 0
+        # load the first level and begin gameplay
+        self.new()
+        self.game_state = "playing"
+    
     def new(self):
         # load the map for the player's current level
         self.load_data(self.levels[self.current_level])
+        # save the player's score before starting the level
+        self.level_start_score = self.score
         # create the different sprite groups used in the game
         self.all_sprites = pg.sprite.Group()
         self.all_walls = pg.sprite.Group()
@@ -113,22 +150,29 @@ class Game:
                 if tile == 'C':
                     Coin(self, col, row)
                 if tile == 'E':
-                    Portal(self, col, row)
+                    Portal(self, col, row, True)
         # go through the map again and create the player
         for row, tiles in enumerate(self.map.data):
             for col, tile, in enumerate(tiles):
                 if tile == 'P':
+                    # create a decorative portal at the player's spawn point
+                    Portal(self, col, row, False)
+                    # create the player in front of the spawn portal
                     self.player = Player(self, col, row)
 
     def next_level(self):
         # check if there is another level to load
         if self.current_level < len(self.levels) - 1:
-            # move to the next level and load its map
             self.current_level += 1
+            self.score_flashing = False
+            # load the next level and resume gameplay
             self.new()
+            self.game_state = "playing"
         else:
-            # mark the game as completed if there are no more levels
+            # mark the game as completed
             self.game_completed = True
+            self.save_high_score()
+            self.game_state = "game_over"
     
     def run(self):
         # uses events that happen to influence how it's drawn
@@ -142,20 +186,36 @@ class Game:
             self.draw()
 
     def events(self):
-        # looks through all events, if the event is quit then it stops running
+        # look through all events that occur in the game
         for event in pg.event.get():
+            # save the high score and close the game
             if event.type == pg.QUIT:
-                # save the player's score if it is higher than the previous high score
-                if self.score > self.high_score:
-                    with open(self.game_save_file, 'w') as f:
-                        f.write(str(self.score))
-                # stop playing and close the game
-                if self.playing:
-                    self.playing = False
+                self.save_high_score()
+                self.playing = False
                 self.running = False
+            # check if the left mouse button was clicked
+            if event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
+                # check which buttons were clicked on the start screen
+                if self.game_state == "start":
+                    if self.play_button.collidepoint(event.pos):
+                        self.start_game()
+                    elif self.levels_button.collidepoint(event.pos):
+                        self.game_state = "levels"
+                # return from the levels screen
+                elif self.game_state == "levels":
+                    if self.back_button.collidepoint(event.pos):
+                        self.game_state = "start"
+                # continue to the next level
+                elif self.game_state == "level_complete":
+                    if self.continue_button.collidepoint(event.pos):
+                        self.next_level()
+                # return to the start screen after completing the game
+                elif self.game_state == "game_over":
+                    if self.back_button.collidepoint(event.pos):
+                        self.game_state = "start"
 
     def draw_text(self, text, size, color, x, y):
-        # find the arial font and create it at the given site
+        # find the impact font and create it at the given size
         font_name = pg.font.match_font('impact')
         font = pg.font.Font(font_name, size)
         # turn the text into a surface that pygame can draw
@@ -165,20 +225,95 @@ class Game:
         text_rect.midtop = (x,y)
         self.screen.blit(text_surface, text_rect)
 
+    def draw_menu_background(self):
+        # fill the background in case the texture has transparent pixels
+        self.screen.fill(BGCOLOR)
+        # repeat the same menu texture across the entire screen
+        for y in range (0, HEIGHT, TILESIZE):
+            for x in range(0, WIDTH, TILESIZE):
+                self.screen.blit(self.menu_tile, (x, y))
+
+    def draw_button(self, button, text):
+        # check where the mouse is located
+        mouse_pos = pg.mouse.get_pos()
+        # change the button's color when the mouse is hovering over it
+        if button.collidepoint(mouse_pos):
+            color = GRAY
+        else:
+            color = BGCOLOR
+        # draw the button and its outline
+        pg.draw.rect(self.screen, color, button)
+        pg.draw.rect(self.screen, WHITE, button, 2)
+        # display the text in the center of the button
+        self.draw_text(text, 36, WHITE, button.centerx, button.y + 15)
+
+    def draw_start_screen(self):
+        # draw the background
+        self.draw_menu_background()
+        # display the game's title
+        self.draw_text(TITLE.upper(), 72, WHITE, WIDTH/2, 180)
+        # draw the menu buttons
+        self.draw_button(self.play_button, "PLAY")
+        self.draw_button(self.levels_button, "LEVELS")
+        # display the saved high score
+        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 28, WHITE, WIDTH/2, 870)
+
+    def draw_levels_screen(self):
+        # draw the background
+        self.draw_menu_background()
+        # display the title
+        self.draw_text("LEVELS", 64, WHITE, WIDTH/2, 180)
+        # allow the player to return to the start screen
+        self.draw_button(self.back_button, "BACK")
+
+    def draw_level_complete_screen(self):
+        # draw the menu background
+        self.draw_menu_background()
+        # display which level was completed
+        self.draw_text(f"LEVEL {self.current_level + 1} COMPLETE!", 48, WHITE, WIDTH/2, 160)
+        # calculate the score gained during the current level
+        level_score = self.score - self.level_start_score
+        # display the level score and the total score
+        self.draw_text(f"LEVEL SCORE: +{level_score:06d}", 36, GOLD, WIDTH/2, 280)
+        self.draw_text(f"TOTAL SCORE: {self.score:06d}", 30, WHITE, WIDTH/2, 350)
+        # allow the player to continue to the next level
+        self.draw_button(self.continue_button, "CONTINUE")
+
+    def draw_game_over_screen(self):
+        # draw the menu background
+        self.draw_menu_background()
+        # display the game completion message
+        self.draw_text("GAME COMPLETE!", 64, WHITE, WIDTH/2, 160)
+        # display the player's final score and high score
+        self.draw_text(f"FINAL SCORE: {self.score:06d}", 36, GOLD, WIDTH/2, 280)
+        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 30, WHITE, WIDTH/2, 350)
+        # allow the player to return to the main menu
+        self.draw_button(self.back_button, "MAIN MENU")
+
+    def save_high_score(self):
+        # save the score if it is higher than the previous high score
+        if self.score > self.high_score:
+            self.high_score = self.score
+            with open(self.game_save_file, 'w') as file:
+                file.write(str(self.high_score))
+
     def update(self):
-        # stop updating sprites once the game has been completed
-        if not self.game_completed:
-            # update every sprite in the all sprites group
+        # only update sprites while the player is playing
+        if self.game_state == "playing":
             self.all_sprites.update()
             # check if the player has collided with a portal
-            hits = pg.sprite.spritecollide(
-                self.player, self.all_portals, False, collide_hit_rect
-            )
-            # load the next level if the player touches a portal
+            hits = pg.sprite.spritecollide(self.player, self.all_portals, False, collide_hit_rect)
             if hits:
-                self.next_level()
+                # check if the player has completed the final level
+                if self.current_level == len(self.levels) - 1:
+                    self.game_completed = True
+                    self.save_high_score()
+                    self.game_state = "game_over"
+                else:
+                    #display the level completion screen
+                    self.game_state = "level_complete"
 
-    def draw(self):
+    def draw_game(self):
         # draws the background and the sprites
         # this order matters: the first things are on the bottom because they are the 'first' to be drawn
         # the last lines in this method are drawn on top
@@ -186,7 +321,7 @@ class Game:
         self.all_sprites.draw(self.screen)
         # draw the level number and high score
         self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, WIDTH/6, 32)
-        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 24, WHITE, WIDTH/2, 32)
+        self.draw_text(f"HIGH SCORE: {max(self.high_score, self.score):06d}", 24, WHITE, WIDTH/2, 32)
         # use white as the default score color
         score_color = WHITE
         # flash the score gold twice when a multiple of 1000 is reached
@@ -202,16 +337,24 @@ class Game:
                 self.score_flashing = False
         # draw the score using the current color
         self.draw_text(f"SCORE: {self.score:06d}", 24, score_color, WIDTH*5/6, 32)
-        # display a message when all levels have been completed
-        if self.game_completed:
-            self.draw_text("Game Completed!", 48, WHITE, WIDTH/2, HEIGHT/ 2)
+
+    def draw(self):
+        # draw the correct screen based on the current game state
+        if self.game_state == "start":
+            self.draw_start_screen()
+        elif self.game_state == "levels":
+            self.draw_levels_screen()
+        elif self.game_state == "playing":
+            self.draw_game()
+        elif self.game_state == "level_complete":
+            self.draw_level_complete_screen()
+        elif self.game_state == "game_over":
+            self.draw_game_over_screen()
+        # update the display
         pg.display.flip()
 
-# create the game when this file is run directly
+# create and run the game when this file is run directly
 if __name__ == "__main__":
     g = Game()
-
-while g.running:
-    # keep starting and running the game while the game is running
-    g.new()
     g.run()
+    pg.quit()
