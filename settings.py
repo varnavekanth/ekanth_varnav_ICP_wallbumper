@@ -36,6 +36,10 @@ PINK    = (255, 192, 203)
 BROWN   = (139, 69, 19)
 BEIGE   = (245, 245, 220)
 
+# colors used to identify each player
+PLAYER1_COLOR = (210, 70, 70)
+PLAYER2_COLOR = (50, 155, 80)
+
 # player settings
 PLAYER_SPEED = 30
 PLAYER_ACC = 2
@@ -44,6 +48,3 @@ PLAYER_FRIC = -0.25
 PLAYER_HIT_RECT = pg.Rect(0,0, TILESIZE-5, TILESIZE-5)
 PLAYER_JUMP = 50
 PLAYER_MAX_SPEED = 10
-
-# mob settings
-MOB_HIT_RECT = pg.Rect(0,0, TILESIZE-5, TILESIZE-5)

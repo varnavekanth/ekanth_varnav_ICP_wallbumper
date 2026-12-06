@@ -13,7 +13,7 @@ from random import randint
 # create a shortcut for pygame's vector class we can use it in our code here
 vec = pg.math.Vector2
 
-# check whether the first sprite's hit rect collides with secon'd sprites hit rect
+# check whether the first sprite's hit rect collides with second sprites hit rect
 def collide_hit_rect(one, two):
     return one.hit_rect.colliderect(two.rect)
 
@@ -68,18 +68,22 @@ def collide_with_walls(sprite, group, dir):
     return landed
 
 class Player(Sprite):
-    def __init__(self, game, x, y):
+    def __init__(self, game, x, y, player_number=1):
         # initializes the sprite at an x and y with different attributes
         # add the player to the all sprites group
         self.groups = game.all_sprites
         Sprite.__init__(self, self.groups)
         self.game = game
+        # keep track of which player this sprite represents
+        self.player_number = player_number
+        # keep track of whether the player has reached the exit portal
+        self.finished = False
         # load the sprite sheet and the player images
         self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
         self.load_images()
         # create the image for the player sprite
-        self.image = pg.Surface((TILESIZE, TILESIZE))
-        self.image = self.spritesheet.get_image(0,0, TILESIZE, TILESIZE)
+        # use the first animation frame for the correct player
+        self.image = self.idle_frames[0]
         # create the regular rect and hit rect for the player
         self.rect = self.image.get_rect()
         self.hit_rect = PLAYER_HIT_RECT.copy()
@@ -104,25 +108,38 @@ class Player(Sprite):
         print("player initialized...")
 
     def get_keys(self):
-        # reset the player's direction before check which keys are pressed
+        # reset the player's direction before checking which keys are pressed
         self.dir = "none"
         # check to see which keys are being pressed
         keys = pg.key.get_pressed()
-        # move the player left/right by chaning acceleration
-        if keys[pg.K_LEFT] or keys[pg.K_a]:
+        # allow both control sets in single player mode
+        if self.game.player_count == 1:
+            left_pressed = keys[pg.K_LEFT] or keys[pg.K_a]
+            right_pressed = keys[pg.K_RIGHT] or keys[pg.K_d]
+            jump_pressed = keys[pg.K_UP] or keys[pg.K_w]
+        # use the arrow keys for player 1 in two player mode
+        elif self.player_number == 1:
+            left_pressed = keys[pg.K_LEFT]
+            right_pressed = keys[pg.K_RIGHT]
+            jump_pressed = keys[pg.K_UP]
+        # use WASD for player 2 in two player mode
+        else:
+            left_pressed = keys[pg.K_a]
+            right_pressed = keys[pg.K_d]
+            jump_pressed = keys[pg.K_w]
+        # move the player left/right by changing acceleration
+        if left_pressed:
             self.dir = "left"
             self.acc.x = -PLAYER_ACC
-        if keys[pg.K_RIGHT] or keys[pg.K_d]:
+        if right_pressed:
             self.dir = "right"
             self.acc.x = PLAYER_ACC
-        # check to see if a jump key is being pressed
-        jump_pressed = keys[pg.K_SPACE] or keys[pg.K_UP] or keys[pg.K_w]
-        # only jump when the key is first pressed to prevent continuous jumping from one press
+        # only jump when the key is first pressed
         if jump_pressed and not self.jump_key_held:
             self.jump()
         # keep track of whether the jump key is still being held
         self.jump_key_held = jump_pressed
-        # reduce horizontal acceleration in air to make jumps easier to control
+        # reduce horizontal acceleration in air
         if self.jumping:
             self.acc.x *= 0.7071 
 
@@ -175,13 +192,44 @@ class Player(Sprite):
 
     # load the different frames used for the player's animation
     def load_images(self):
-        self.idle_frames = [self.spritesheet.get_image(0,0, TILESIZE, TILESIZE),
-                            self.spritesheet.get_image(TILESIZE,0, TILESIZE, TILESIZE)
-                            ]
-        self.run_frames = [self.spritesheet.get_image(0,0,TILESIZE, TILESIZE),
-                            self.spritesheet.get_image(TILESIZE,0,TILESIZE, TILESIZE)
-                            ]
-        
+        # choose the correct animation frames for each player
+        if self.player_number == 1:
+            start_x = 0
+        else:
+            start_x = 64
+        # load the player's animation frames
+        self.idle_frames = [
+            self.spritesheet.get_image(start_x, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(start_x + TILESIZE, 0, TILESIZE, TILESIZE)
+        ]
+        self.run_frames = self.idle_frames
+
+    def collect_coins(self):
+        # prevent players from collecting coins after finishing the level
+        if not self.finished:
+            # check to see if the player has collided with a coin
+            hits = pg.sprite.spritecollide(self, self.game.all_coins, True)
+            if hits:
+                # create particles at the coin's position
+                for i in range(10):
+                    p = Particle(self.game, hits[0].rect.centerx, hits[0].rect.centery)
+                # add the number of coins collected to the player's coin count
+                self.coins += len(hits)
+                self.game.pickup_snd.play()
+                # increase the score of the player who collected the coins
+                if self.player_number == 1:
+                    self.game.score += 100 * len(hits)
+                else:
+                    self.game.score2 += 100 * len(hits)
+
+    def check_portal(self):
+        # only check for portal collisions if the player hasn't finished yet
+        if not self.finished:
+            hits = pg.sprite.spritecollide(self, self.game.all_portals, False, collide_hit_rect)
+            # mark the player as finished if they reach the exit portal
+            if hits:
+                self.finished = True
+    
     def update(self):
         # animate the player
         self.animate()
@@ -209,23 +257,6 @@ class Player(Sprite):
         # update the player's position based on velocity and acceleration
         self.rect.center = self.pos
         self.pos += self.vel
-        # check to see if the player has collided with a coin
-        hits = pg.sprite.spritecollide(self, self.game.all_coins, True)
-        if hits:
-            # create particles at the coin's position
-            for i in range(10):
-                p = Particle(self.game, hits[0].rect.centerx, hits[0].rect.centery)
-            # add the number of coins collected to the player's coin count
-            self.coins += len(hits)
-            self.game.pickup_snd.play()
-            # save the score before adding points
-            old_score = self.game.score
-            # increase the score based on the number of coins collected
-            self.game.score += 100 * len(hits)
-            # flash the score if it reaches or passes a multiple of 1000
-            if self.game.score // 1000 > old_score // 1000:
-                self.game.score_flash_start = pg.time.get_ticks()
-                self.game.score_flashing = True
         # check for collisions in the x direction
         self.hit_rect.centerx = self.pos.x
         collide_with_walls(self, self.game.all_walls, 'x')
@@ -236,6 +267,10 @@ class Player(Sprite):
             self.jumping = False
         # make the sprite's rect match its hit rect
         self.rect.center = self.hit_rect.center
+        # check whether the player has reached the exit portal
+        self.check_portal()
+        # check whether the player has collected any coins
+        self.collect_coins()
 
 
 class Wall(Sprite):
@@ -300,7 +335,6 @@ class Particle(Sprite):
         # use the countdown to eliminate particles after 250 milliseconds
         if pg.time.get_ticks() - self.countdown.event_time > 250:
             self.kill()
-            print("im dead")
         # make the particles rect match its new position
         self.rect.x = self.pos.x
         self.rect.y = self.pos.y
@@ -348,115 +382,6 @@ class Coin(Sprite):
         self.animate()
         self.rect.x = self.pos.x
         self.rect.y = self.pos.y
-
-class Mob(Sprite):
-    def __init__(self, game, x, y):
-        # add the mob to the all sprites and all mobs groups
-        self.groups = game.all_sprites, game.all_mobs
-        Sprite.__init__(self, self.groups)
-        self.game = game
-        # load the sprite sheet and mob images
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
-        self.load_images()
-        # create the image and rect for the mob
-        self.image = pg.Surface((TILESIZE, TILESIZE))
-        self.image = self.idle_frames[0]
-        self.rect = self.image.get_rect()
-        # set the mob's speed, velocity, and starting position
-        self.speed = 100
-        self.vel = vec(0,0)
-        self.pos = vec(x*TILESIZE,y*TILESIZE)
-        # position the mob based on its tile on the map
-        self.x = x*TILESIZE
-        self.y = y*TILESIZE
-        self.rect.x = self.x
-        self.rect.y = self.y
-        # set up the variables used for mob animation
-        self.dir = "none"
-        self.last_update = 0
-        self.current_frame = 0
-        # create a separate hit rect for collisions
-        self.hit_rect = MOB_HIT_RECT.copy()
-        print("mob initialized...")
-
-    def load_images(self):
-            # load the frames for the mob's idle animation
-            self.idle_frames = [self.spritesheet.get_image(64,0,TILESIZE, TILESIZE),
-                                self.spritesheet.get_image(96,0,TILESIZE, TILESIZE)
-                                ]
-            # load the frames for the mob's running animation
-            self.run_frames = [self.spritesheet.get_image(0,0,TILESIZE, TILESIZE),
-                                self.spritesheet.get_image(TILESIZE,0,TILESIZE, TILESIZE)
-                                ]
-                
-    def animate(self):
-            # use the time element to get now
-            now = pg.time.get_ticks()
-            # use the idle animation when the mob is not moving
-            if self.dir == "none":
-                if now - self.last_update > 350:
-                    self.last_update = now
-                    self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-                    bottom = self.rect.bottom
-                    self.image = self.idle_frames[self.current_frame]
-                    self.rect = self.image.get_rect()
-                    self.rect.bottom = bottom
-            # check to see if the mob is moving to the right
-            elif self.dir == "right":
-                if now - self.last_update > 350:
-                    self.last_update = now
-                    self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-                    bottom = self.rect.bottom
-                    self.image = self.idle_frames[self.current_frame]
-                    self.rect = self.image.get_rect()
-                    self.rect.bottom = bottom
-            # check to see if the mob is moving to the left
-            elif self.dir == "left":
-                if now - self.last_update > 350:
-                    self.last_update = now
-                    self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-                    bottom = self.rect.bottom
-                    self.image = self.idle_frames[self.current_frame]
-                    self.rect = self.image.get_rect()
-                    self.rect.bottom = bottom
-
-    # determine the mob's velocity based on the player's position
-    def chase(self, obj):
-        # move the mob left or right toward the object's x position
-        if self.pos.x < obj.pos.x:
-            self.vel.x = self.speed
-            self.dir = "right"
-        elif self.pos.x > obj.pos.x:
-            self.vel.x = -self.speed
-            self.dir = "left"
-        else:
-            self.vel.x = 0
-
-        # move the mob up or down toward the object's y position
-        if self.pos.y < obj.pos.y:
-            self.vel.y = self.speed
-        elif self.pos.y > obj.pos.y:
-            self.vel.y = -self.speed
-        else:
-            self.vel.y = 0
-
-    def update(self):
-        # animate the mob
-        self.animate()
-        # chase the player if there is a plyer in the game
-        if self.game.player:
-            self.chase(self.game.player)
-        # update the mob's position based on its velocity
-        self.rect.center = self.pos
-        self.pos += self.vel * self.game.dt
-        # check for collisions in the x direction
-        self.hit_rect.centerx = self.pos.x
-        collide_with_walls(self, self.game.all_walls, 'x')
-        # check for collisions in the y direction
-        self.hit_rect.centery = self.pos.y
-        collide_with_walls(self, self.game.all_walls, 'y')
-        # make the sprite's rect match with its hit rect
-        self.rect.center = self.hit_rect.center
 
 class Portal(Sprite):
     def __init__(self, game, x, y, is_exit=True):

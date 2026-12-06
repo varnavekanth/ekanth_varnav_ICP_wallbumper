@@ -15,15 +15,12 @@ from utils import *
 '''
 Data types: boolean, JSON, strings, integers, floats, etc
 
-Input (events): keyboard, mouse, right click, voice, 
-power button, eye tracking, camera, gyroscoping, electrostatic, 
-location, volume, microphone
+Input (events): keyboard, mouse, right click, voice, power button, eye tracking, camera, gyroscoping,
+electrostatic, location, volume, microphone
 
-Process: cursor position, position of the player, score, 
-enemy position, velocity, aim in FPS
+Process: cursor position, position of the player, score, enemy position, velocity, aim in FPS
 
-Output: graphics (things are drawn), sound (jump, power up, walking), 
-hapitcs
+Output: graphics (things are drawn), sound (jump, power up, walking), haptics
 
 GOALS: reach end of level in fastest time possible; collect coins along the way; avoid spikes
 
@@ -34,7 +31,7 @@ FEEDBACK: sound effects when jumping, collecting coins, landing on/smashing into
         coins explode into particles when collected; player animates when moving left/right/jump;
         player flashes red when hitting spike
 
-FREEDOM: can move left/right/jump; collect coins;
+FREEDOM: can move left/right/jump; collect coins
 '''
 
 # create the class Game
@@ -51,11 +48,23 @@ class Game:
         self.clock = pg.time.Clock()
         self.high_score = 0
         self.score = 0
+        # keep track of how many players are playing
+        self.player_count = 1
+        # keep track of player 2's score
+        self.score2 = 0
+        self.level_start_score2 = 0
+        # remember which screen opened the player selection popup
+        self.mode_origin = "start"
         # keep track of the score flashing animation
         self.score_flash_start = 0
         self.score_flashing = False
         # keep track of whether the high score should also flash
         self.high_score_flashing = False
+        # keep track of player 2's score flashing animation
+        self.score2_flash_start = 0
+        self.score2_flashing = False
+        # keep track of the high score's independent flashing animation
+        self.high_score_flash_start = 0
         # create a list of the levels in the game
         self.levels = ['level1.txt', 'level2.txt', 'level3.txt']
         # keep track of which level the player is on
@@ -79,9 +88,7 @@ class Game:
         self.level_buttons = []
         for row in range(5):
             for col in range(4):
-                self.level_buttons.append(
-                    pg.Rect(90 + col*160, 240 + row*100, 140, 80)
-                )
+                self.level_buttons.append(pg.Rect(90 + col*160, 240 + row*100, 140, 80))
         # create the back button for the level selector
         self.levels_back_button = pg.Rect(WIDTH/2 - 150, 820, 300, 80)
         # create the rectangle for confirmation popups
@@ -90,6 +97,9 @@ class Game:
         self.yes_button = pg.Rect(180, 580, 200, 70)
         self.no_button = pg.Rect(420, 580, 200, 70)
         self.ok_button = pg.Rect(300, 580, 200, 70)
+        # create the buttons for selecting the number of players
+        self.one_player_button = pg.Rect(136, 492, 248, 80)
+        self.two_player_button = pg.Rect(416, 492, 248, 80)
         # create the pause button on the HUD
         self.pause_button = pg.Rect(16, 24, 48, 48)
         # create the pause menu's background
@@ -188,28 +198,47 @@ class Game:
             return path.isfile(path.join(self.game_dir, self.levels[level]))
         return False
 
-    def start_game(self, level=0):
-        # reset the player's score and level number
+    def open_player_selection(self, level):
+        # remember which level the player wants to start at
+        self.selected_level = level
+        # remember which screen opened the popup
+        self.mode_origin = self.game_state
+        # display the player selection popup
+        self.game_state = "select_players"
+
+    def reset_score_flashes(self):
+        # reset player 1's score animation
+        self.score_flashing = False
+        self.score_flash_start = 0
+        # reset player 2's score animation
+        self.score2_flashing = False
+        self.score2_flash_start = 0
+        # reset the high score animation
+        self.high_score_flashing = False
+        self.high_score_flash_start = 0
+
+    def start_game(self, level=0, player_count=1):
+        # reset both players' scores
         self.score = 0
+        self.score2 = 0
+        # set the number of players and starting level
+        self.player_count = player_count
         self.current_level = level
         self.game_completed = False
-        # reset the score flashing animation
-        self.score_flashing = False
-        self.high_score_flashing = False
-        self.score_flash_start = 0
+        # reset all score flashing animations
+        self.reset_score_flashes()
         # load the selected level and begin gameplay
         self.new()
         self.game_state = "playing"
 
     def restart_level(self):
-        # save the current score if it is a new high score
+        # save any new high score before resetting the scores
         self.save_high_score()
-        # remove the score gained during the current level
+        # remove the points both players earned during the current level
         self.score = self.level_start_score
-        # reset the score flashing animation
-        self.score_flashing = False
-        self.high_score_flashing = False
-        self.score_flash_start = 0
+        self.score2 = self.level_start_score2
+        # reset the score flashing animations
+        self.reset_score_flashes()
         # stop any sound effects currently playing
         pg.mixer.stop()
         # reload the current level
@@ -222,7 +251,7 @@ class Game:
         # stop any sound effects currently playing
         pg.mixer.stop()
         # reset the entire game and start at level 1
-        self.start_game()
+        self.start_game(0, self.player_count)
 
     def open_menu_confirmation(self):
         # remember the screen the player was previously on
@@ -235,28 +264,30 @@ class Game:
         self.save_high_score()
         # stop any sound effects currently playing
         pg.mixer.stop()
-        # reset the player's progress
+        # reset both players' progress
         self.score = 0
+        self.score2 = 0
         self.level_start_score = 0
+        self.level_start_score2 = 0
+        # reset the game's status
         self.current_level = 0
+        self.player_count = 1
         self.game_completed = False
-        # reset the score flashing animation
-        self.score_flashing = False
-        self.high_score_flashing = False
-        self.score_flash_start = 0
+        # reset the score flashing animations
+        self.reset_score_flashes()
         # return to the game's start screen
         self.game_state = "start"
     
     def new(self):
         # load the map for the player's current level
         self.load_data(self.levels[self.current_level])
-        # save the player's score before starting the level
+        # save both player scores before starting the level
         self.level_start_score = self.score
+        self.level_start_score2 = self.score2
         # create the different sprite groups used in the game
         self.all_sprites = pg.sprite.Group()
         self.all_walls = pg.sprite.Group()
         self.all_coins = pg.sprite.Group()
-        self.all_mobs = pg.sprite.Group()
         self.all_particles = pg.sprite.Group()
         self.all_portals = pg.sprite.Group()
         # go through each tile in the map and create the correct sprite
@@ -266,27 +297,29 @@ class Game:
                     HUDTile(self, col, row)
                 if tile == '1':
                     Wall(self, col, row)
-                if tile == 'M':
-                    Mob(self, col, row)
                 if tile == 'C':
                     Coin(self, col, row)
                 if tile == 'E':
                     Portal(self, col, row, True)
-        # go through the map again and create the player
+        # reset player 2 before loading the level
+        self.player2 = None
+        # go through the map again and create the players
         for row, tiles in enumerate(self.map.data):
             for col, tile, in enumerate(tiles):
                 if tile == 'P':
                     # create a decorative portal at the player's spawn point
                     Portal(self, col, row, False)
-                    # create the player in front of the spawn portal
-                    self.player = Player(self, col, row)
+                    # create player 1
+                    self.player = Player(self, col, row, 1)
+                    # create player 2 if two player mode is selected
+                    if self.player_count == 2:
+                        self.player2 = Player(self, col, row, 2)
 
     def next_level(self):
         # check if there is another level to load
         if self.current_level < len(self.levels) - 1:
             self.current_level += 1
-            self.score_flashing = False
-            self.high_score_flashing = False
+            self.reset_score_flashes()
             # load the next level and resume gameplay
             self.new()
             self.game_state = "playing"
@@ -310,6 +343,16 @@ class Game:
             self.update()
             self.draw()
 
+    def close_popup(self):
+        # return to the screen that opened the player selection popup
+        if self.game_state == "select_players": self.game_state = self.mode_origin
+        # return to the level selector
+        elif self.game_state == "confirm_level" or self.game_state == "missing_level": self.game_state = "levels"
+        # resume gameplay
+        elif self.game_state == "paused": self.game_state = "playing"
+        # return to the screen that opened the menu confirmation
+        elif self.game_state == "confirm_menu": self.game_state = self.previous_state
+    
     def events(self):
         # look through all events that occur in the game
         for event in pg.event.get():
@@ -321,6 +364,15 @@ class Game:
                 return
             # check for the restart keyboard shortcuts
             if event.type == pg.KEYDOWN:
+                # use escape to pause the game or close a popup
+                if event.key == pg.K_ESCAPE:
+                    if self.game_state == "playing":
+                        self.game_state = "paused"
+                    elif self.game_state == "levels":
+                        self.game_state = "start"
+                    else:
+                        self.close_popup()
+                    continue
                 # only allow restarting during gameplay or while paused
                 if self.game_state == "playing" or self.game_state == "paused":
                     # restart the current level when R or Enter is pressed
@@ -334,9 +386,15 @@ class Game:
                 # check which buttons were clicked on the start screen
                 if self.game_state == "start":
                     if self.play_button.collidepoint(event.pos):
-                        self.start_game()
+                        self.open_player_selection(0)
                     elif self.levels_button.collidepoint(event.pos):
                         self.game_state = "levels"
+                # check how many players the user selected
+                elif self.game_state == "select_players":
+                    if self.one_player_button.collidepoint(event.pos):
+                        self.start_game(self.selected_level, 1)
+                    elif self.two_player_button.collidepoint(event.pos):
+                        self.start_game(self.selected_level, 2)
                 # return from the levels screen
                 elif self.game_state == "levels":
                     if self.levels_back_button.collidepoint(event.pos):
@@ -355,7 +413,7 @@ class Game:
                 # check the buttons on the level confirmation popup
                 elif self.game_state == "confirm_level":
                     if self.yes_button.collidepoint(event.pos):
-                        self.start_game(self.selected_level)
+                        self.open_player_selection(self.selected_level)
                     elif self.no_button.collidepoint(event.pos):
                         self.game_state = "levels"
                 # allow the player to close the unavailable level popup
@@ -487,11 +545,27 @@ class Game:
         self.draw_menu_background()
         # display the game's title
         self.draw_text(TITLE.upper(), 72, WHITE, WIDTH/2, 180)
+        # only allow hover effects when no popup is open
+        hover = self.game_state == "start"
         # draw the menu buttons
-        self.draw_button(self.play_button, "PLAY")
-        self.draw_button(self.levels_button, "LEVELS")
+        self.draw_button(self.play_button, "PLAY", hover=hover)
+        self.draw_button(self.levels_button, "LEVELS", hover=hover)
         # display the saved high score
         self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 28, WHITE, WIDTH/2, 870)
+
+    def draw_player_selection(self):
+        # draw the appropriate screen behind the popup
+        if self.mode_origin == "start":
+            self.draw_start_screen()
+        else:
+            self.draw_levels_screen()
+        # draw the popup
+        self.draw_popup(self.confirm_panel)
+        # display the player selection message
+        self.draw_text("SELECT MODE", 48, WHITE, WIDTH/2, 385)
+        # draw the player selection buttons
+        self.draw_button(self.one_player_button, "1 PLAYER")
+        self.draw_button(self.two_player_button, "2 PLAYER")
 
     def draw_levels_screen(self):
         # draw the background and title
@@ -567,12 +641,35 @@ class Game:
         self.draw_menu_background()
         # display which level was completed
         self.draw_text(f"LEVEL {self.current_level + 1} COMPLETE!", 48, WHITE, WIDTH/2, 160)
-        # calculate the score gained during the current level
+        # calculate the score earned by player 1 during the level
         level_score = self.score - self.level_start_score
-        # display the level score and the total score
-        self.draw_text(f"LEVEL SCORE: +{level_score:06d}", 36, GOLD, WIDTH/2, 280)
-        self.draw_text(f"TOTAL SCORE: {self.score:06d}", 30, WHITE, WIDTH/2, 350)
-        # only allow hover effects when the confirmation popup is closed
+        # display the regular single player completion screen
+        if self.player_count == 1:
+            self.draw_text(f"LEVEL SCORE: +{level_score:06d}", 36, GOLD, WIDTH/2, 280)
+            self.draw_text(f"TOTAL SCORE: {self.score:06d}", 30, WHITE, WIDTH/2, 350)
+            # position the buttons for single player mode
+            self.continue_button.y = 440
+            self.complete_menu_button.y = 550
+        # display both players' scores in two player mode
+        else:
+            # calculate the score earned by player 2 during the level
+            level_score2 = self.score2 - self.level_start_score2
+            # display player 2's scores on the left
+            self.draw_text("PLAYER 2", 40, PLAYER2_COLOR, WIDTH/4, 255)
+            self.draw_text("LEVEL SCORE", 26, WHITE, WIDTH/4, 335)
+            self.draw_text(f"+{level_score2:06d}", 40, GOLD, WIDTH/4, 375)
+            self.draw_text("TOTAL SCORE", 26, WHITE, WIDTH/4, 445)
+            self.draw_text(f"{self.score2:06d}", 40, PLAYER2_COLOR, WIDTH/4, 480)
+            # display player 1's scores on the right
+            self.draw_text("PLAYER 1", 40, PLAYER1_COLOR, WIDTH*3/4, 255)
+            self.draw_text("LEVEL SCORE", 26, WHITE, WIDTH*3/4, 335)
+            self.draw_text(f"+{level_score:06d}",40, GOLD, WIDTH*3/4, 375)
+            self.draw_text("TOTAL SCORE", 26, WHITE, WIDTH*3/4, 445)
+            self.draw_text(f"{self.score:06d}", 40, PLAYER1_COLOR, WIDTH*3/4, 480)
+            # move the buttons lower to make room for both scores
+            self.continue_button.y = 604
+            self.complete_menu_button.y = 714
+        # only allow hover effects when no popup is open
         hover = self.game_state == "level_complete"
         # draw the continue and menu buttons
         self.draw_button(self.continue_button, "CONTINUE", hover=hover)
@@ -583,83 +680,177 @@ class Game:
         self.draw_menu_background()
         # display the game completion message
         self.draw_text("GAME COMPLETE!", 64, WHITE, WIDTH/2, 160)
-        # display the player's final score and high score
-        self.draw_text(f"FINAL SCORE: {self.score:06d}", 36, GOLD, WIDTH/2, 280)
-        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 30, WHITE, WIDTH/2, 350)
-        # allow the player to return to the main menu
+        # display the regular single player completion screen
+        if self.player_count == 1:
+            self.draw_text(f"FINAL SCORE: {self.score:06d}", 36, GOLD, WIDTH/2, 280)
+            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 30, WHITE, WIDTH/2, 350)
+            # position the return to home button
+            self.back_button.y = 660
+        # display the multiplayer completion screen
+        else:
+            # display player 2's final score on the left
+            self.draw_text("PLAYER 2", 40, PLAYER2_COLOR, WIDTH/4, 275)
+            self.draw_text(f"{self.score2:06d}", 48, PLAYER2_COLOR, WIDTH/4, 335)
+            # display player 1's final score on the right
+            self.draw_text("PLAYER 1", 40, PLAYER1_COLOR, WIDTH*3/4, 275)
+            self.draw_text(f"{self.score:06d}", 48, PLAYER1_COLOR, WIDTH*3/4, 335)
+            # determine which player won the game
+            if self.score > self.score2:
+                winner_text = "PLAYER 1 WINS!"
+            elif self.score2 > self.score:
+                winner_text = "PLAYER 2 WINS!"
+            else:
+                winner_text = "IT'S A TIE!"
+            # display the winner
+            self.draw_text(winner_text, 56, GOLD, WIDTH/2, 440)
+            # display the high score
+            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 30, WHITE, WIDTH/2, 550)
+            # position the return to home button
+            self.back_button.y = 660
+        # allow the players to return to the main menu
         self.draw_button(self.back_button, "RETURN TO HOME", 30, hover=self.game_state == "game_over")
 
+    def get_high_score(self):
+        # find the highest individual score in the current game
+        if self.player_count == 2:
+            return max(self.high_score, self.score, self.score2)
+        else:
+            return max(self.high_score, self.score)
+    
     def save_high_score(self):
+        # find the highest individual score
+        new_high_score = self.get_high_score()
         # save the score if it is higher than the previous high score
-        if self.score > self.high_score:
-            self.high_score = self.score
+        if new_high_score > self.high_score:
+            self.high_score = new_high_score
             with open(self.game_save_file, 'w') as file:
                 file.write(str(self.high_score))
 
+    def check_score_flashes(self, old_score, old_score2, old_high_score):
+        # get the current time
+        now = pg.time.get_ticks()
+        # check if player 1 reached a multiple of 1000
+        if self.score // 1000 > old_score // 1000:
+            self.score_flash_start = now
+            self.score_flashing = True
+        # check if player 2 reached a multiple of 1000
+        if self.player_count == 2:
+            if self.score2 // 1000 > old_score2 // 1000:
+                self.score2_flash_start = now
+                self.score2_flashing = True
+        # check if the displayed high score reached a multiple of 1000
+        if self.get_high_score() // 1000 > old_high_score // 1000:
+            self.high_score_flash_start = now
+            self.high_score_flashing = True
+    
     def update(self):
         # only update sprites while the player is playing
         if self.game_state == "playing":
             # save the scores before updating the sprites
             old_score = self.score
-            old_high_score = max(self.high_score, self.score)
+            old_score2 = self.score2
+            old_high_score = self.get_high_score()
+            # update all sprites, including both players
             self.all_sprites.update()
-            # check if the current score reached a multiple of 1000
-            if self.score // 1000 > old_score // 1000:
-                # check if the displayed high score also reached a multiple of 1000
-                new_high_score = max(self.high_score, self.score)
-                self.high_score_flashing = new_high_score // 1000 > old_high_score // 1000
-            # check if the player has collided with a portal
-            hits = pg.sprite.spritecollide(self.player, self.all_portals, False, collide_hit_rect)
-            if hits:
-                # save any new high score when a level is completed
+            # check if any of the scores reached a multiple of 1000
+            self.check_score_flashes(old_score, old_score2, old_high_score)
+            # check whether all active players have finished the level
+            level_finished = self.player.finished
+            if self.player_count == 2:
+                level_finished = self.player.finished and self.player2.finished
+            # complete the level once all players have reached the portal
+            if level_finished:
+                # save any new high score
                 self.save_high_score()
-                # check if the player has completed the final level
+                # check if the players have completed the final level
                 if self.current_level == len(self.levels) - 1:
                     self.game_completed = True
                     self.game_state = "game_over"
                 else:
-                    #display the level completion screen
                     self.game_state = "level_complete"
 
-    def draw_game(self):
-        # draws the background and the sprites
-        # this order matters: the first things are on the bottom because they are the 'first' to be drawn
-        # the last lines in this method are drawn on top
-        self.screen.fill(BGCOLOR)
-        self.all_sprites.draw(self.screen)
-        # draw the pause button on the HUD
+    def get_flash_color(self, flashing, flash_start, normal_color):
+        # use the normal color if the score isn't flashing
+        if not flashing:
+            return normal_color
+        # determine how long the score has been flashing
+        elapsed = pg.time.get_ticks() - flash_start
+        # flash gold twice before returning to the normal color
+        if elapsed < 175:
+            return GOLD
+        elif elapsed < 350:
+            return normal_color
+        elif elapsed < 525:
+            return GOLD
+        else:
+            return normal_color
+
+    def update_score_flashes(self):
+        # get the current time
+        now = pg.time.get_ticks()
+        # stop player 1's flashing animation
+        if now - self.score_flash_start >= 525:
+            self.score_flashing = False
+        # stop player 2's flashing animation
+        if now - self.score2_flash_start >= 525:
+            self.score2_flashing = False
+        # stop the high score's flashing animation
+        if now - self.high_score_flash_start >= 525:
+            self.high_score_flashing = False
+    
+    def draw_hud(self):
+        # check if any of the score animations have finished
+        self.update_score_flashes()
+        # draw the pause and sound buttons
         self.draw_pause_button()
         self.draw_sound_button()
-        # draw the level number
-        self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, 165, 32)
-        # use white as the default score color
-        score_color = WHITE
-        # flash the score gold twice when a multiple of 1000 is reached
-        if self.score_flashing:
-            elapsed = pg.time.get_ticks() - self.score_flash_start
-            if elapsed < 175:
-                score_color = GOLD
-            elif elapsed < 350:
-                score_color = WHITE
-            elif elapsed < 525:
-                score_color = GOLD
+        # determine the flashing color of the high score
+        high_score_color = self.get_flash_color(self.high_score_flashing, self.high_score_flash_start, WHITE)
+        # draw the regular HUD in single player mode
+        if self.player_count == 1:
+            # determine the flashing color of the score
+            score_color = self.get_flash_color(self.score_flashing, self.score_flash_start, WHITE)
+            # display the level, high score, and current score
+            self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, 165, 32)
+            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 24, high_score_color, WIDTH/2, 32)
+            self.draw_text(f"SCORE: {self.score:06d}", 24, score_color, 635, 32)
+        # draw the multiplayer HUD in two player mode
+        else:
+            # determine the flashing color of player 1's score
+            score_color = self.get_flash_color(self.score_flashing, self.score_flash_start, PLAYER1_COLOR)
+            # determine the flashing color of player 2's score
+            score2_color = self.get_flash_color(self.score2_flashing, self.score2_flash_start, PLAYER2_COLOR)
+            # display player 2's score on the left
+            # indicate whether player 2 has finished the level
+            if self.player2.finished:
+                self.draw_text("P2 FINISHED!", 21, GOLD, 175, 15)
             else:
-                self.score_flashing = False
-                self.high_score_flashing = False
-        # use white as the default high score color
-        high_score_color = WHITE
-        # flash the high score if it also reached a multiple of 1000
-        if self.high_score_flashing:
-            high_score_color = score_color
-        # draw the high score
-        self.draw_text(f"HIGH SCORE: {max(self.high_score, self.score):06d}", 24, high_score_color, WIDTH/2, 32)
-        # draw the score using the current color
-        self.draw_text(f"SCORE: {self.score:06d}", 24, score_color, 635, 32)
+                self.draw_text("PLAYER 2 SCORE:", 21, PLAYER2_COLOR, 175, 15)
+            self.draw_text(f"{self.score2:06d}", 28, score2_color, 175, 42)
+            # display the level number and high score in the middle
+            self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, WIDTH/2, 12)
+            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 22, high_score_color, WIDTH/2, 49)
+            # display player 1's score on the right
+            # indicate whether player 1 has finished the level
+            if self.player.finished:
+                self.draw_text("P1 FINISHED!", 21, GOLD, 625, 15)
+            else:
+                self.draw_text("PLAYER 1 SCORE:", 21, PLAYER1_COLOR, 625, 15)
+            self.draw_text(f"{self.score:06d}", 28, score_color, 625, 42)
+
+    def draw_game(self):
+        # draw the background and all sprites
+        self.screen.fill(BGCOLOR)
+        self.all_sprites.draw(self.screen)
+        # draw the HUD on top of the sprites
+        self.draw_hud()
 
     def draw(self):
         # draw the correct screen based on the current game state
         if self.game_state == "start":
             self.draw_start_screen()
+        elif self.game_state == "select_players":
+            self.draw_player_selection()
         elif self.game_state == "levels":
             self.draw_levels_screen()
         elif self.game_state == "confirm_level":
