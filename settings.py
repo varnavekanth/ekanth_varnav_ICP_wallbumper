@@ -48,3 +48,15 @@ PLAYER_FRIC = -0.25
 PLAYER_HIT_RECT = pg.Rect(0,0, TILESIZE-5, TILESIZE-5)
 PLAYER_JUMP = 50
 PLAYER_MAX_SPEED = 10
+
+# animation settings
+PLAYER_ANIMATION_FPS = 4
+PLAYER_IDLE_DELAY = 500
+COIN_ANIMATION_FPS = 3
+PORTAL_ANIMATION_FPS = 4
+
+# chance of a wall being mossy
+MOSS_CHANCE = 20
+
+# percentage by which the custom menu background is darkened
+MENU_DARKNESS = 35

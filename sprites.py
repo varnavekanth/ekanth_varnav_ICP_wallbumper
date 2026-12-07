@@ -78,12 +78,12 @@ class Player(Sprite):
         self.player_number = player_number
         # keep track of whether the player has reached the exit portal
         self.finished = False
-        # load the sprite sheet and the player images
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
+        # load the player's animation frames
+        self.spritesheet = self.game.player_sheet
         self.load_images()
-        # create the image for the player sprite
-        # use the first animation frame for the correct player
-        self.image = self.idle_frames[0]
+        # make the player face right when spawning
+        self.facing = "right"
+        self.image = self.right_frames[0]
         # create the regular rect and hit rect for the player
         self.rect = self.image.get_rect()
         self.hit_rect = PLAYER_HIT_RECT.copy()
@@ -96,9 +96,16 @@ class Player(Sprite):
         self.hit_rect.center = self.pos
         self.rect.center = self.pos
         # set up the variables used for player animation
-        self.last_update = 0
         self.current_frame = 0
         self.dir = "none"
+        self.movement_pressed = False
+        # keep track of how long the player has been without movement input
+        self.idle_time = 0
+        # keep track of the time spent playing the idle animation
+        self.animation_time = 0
+        self.idle_animating = False
+        # keep track of whether the player is standing on a wall
+        self.grounded = False
         # keep track of how many coins the player collects
         self.coins = 0
         # set the jumping status detector to false
@@ -127,12 +134,16 @@ class Player(Sprite):
             left_pressed = keys[pg.K_a]
             right_pressed = keys[pg.K_d]
             jump_pressed = keys[pg.K_w]
-        # move the player left/right by changing acceleration
+        # check whether any movement key is being held
+        self.movement_pressed = left_pressed or right_pressed or jump_pressed
+        # move the player left/right and update the facing direction
         if left_pressed:
             self.dir = "left"
+            self.facing = "left"
             self.acc.x = -PLAYER_ACC
         if right_pressed:
             self.dir = "right"
+            self.facing = "right"
             self.acc.x = PLAYER_ACC
         # only jump when the key is first pressed
         if jump_pressed and not self.jump_key_held:
@@ -178,31 +189,74 @@ class Player(Sprite):
                 self.jumping = False
 
     def animate(self):
-        # get the current time so we can control the speed of the animation
-        now = pg.time.get_ticks()
-        # change to the next animation frame every 350 milliseconds
-        if now - self.last_update > 350:
-            self.last_update = now
-            self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-            # save the bottom of the rect so the sprite stays in the same position
-            bottom = self.rect.bottom
-            self.image = self.idle_frames[self.current_frame]
-            self.rect = self.image.get_rect()
-            self.rect.bottom = bottom
+        # get the elapsed animation time
+        elapsed = self.game.animation_dt
+        # choose the animation frames based on the facing direction
+        if self.facing == "right":
+            frames = self.right_frames
+        else:
+            frames = self.left_frames
+        # reset the idle timer whenever a movement key is pressed
+        if self.movement_pressed:
+            self.idle_time = 0
+        else:
+            self.idle_time += elapsed
+        # check whether the player can begin the idle animation
+        if (self.movement_pressed or
+            self.idle_time < PLAYER_IDLE_DELAY or
+            not self.grounded or
+            self.vel.x != 0 or
+            self.vel.y != 0):
+            # use the default frame while moving, jumping, or waiting
+            self.current_frame = 0
+            self.animation_time = 0
+            self.idle_animating = False
+        else:
+            # start the idle animation from its default frame
+            if not self.idle_animating:
+                self.idle_animating = True
+                self.current_frame = 0
+                self.animation_time = 0
+            else:
+                # keep track of the time spent on the current frame
+                self.animation_time += elapsed
+                # calculate the duration of each animation frame
+                frame_duration = 1000 / PLAYER_ANIMATION_FPS
+                # advance to the next frame when enough time has passed
+                while self.animation_time >= frame_duration:
+                    self.animation_time -= frame_duration
+                    self.current_frame = (self.current_frame + 1) % len(frames)
+        # display the correct animation frame
+        self.image = frames[self.current_frame]
 
     # load the different frames used for the player's animation
     def load_images(self):
-        # choose the correct animation frames for each player
+        # choose the correct set of frames for each player
         if self.player_number == 1:
             start_x = 0
         else:
-            start_x = 64
-        # load the player's animation frames
-        self.idle_frames = [
-            self.spritesheet.get_image(start_x, 0, TILESIZE, TILESIZE),
-            self.spritesheet.get_image(start_x + TILESIZE, 0, TILESIZE, TILESIZE)
+            start_x = 192
+        # load the frames facing right
+        right_default = self.spritesheet.get_image(start_x, 0, TILESIZE, TILESIZE)
+        right_crouch = self.spritesheet.get_image(start_x + 32, 0, TILESIZE, TILESIZE)
+        right_tall = self.spritesheet.get_image(start_x + 64, 0, TILESIZE, TILESIZE)
+        # load the frames facing left
+        left_default = self.spritesheet.get_image(start_x + 96, 0, TILESIZE, TILESIZE)
+        left_crouch = self.spritesheet.get_image(start_x + 128, 0, TILESIZE, TILESIZE)
+        left_tall = self.spritesheet.get_image(start_x + 160, 0, TILESIZE, TILESIZE)
+        # arrange the frames in the order of the idle animation
+        self.right_frames = [
+            right_default,
+            right_crouch,
+            right_default,
+            right_tall
         ]
-        self.run_frames = self.idle_frames
+        self.left_frames = [
+            left_default,
+            left_crouch,
+            left_default,
+            left_tall
+        ]
 
     def collect_coins(self):
         # prevent players from collecting coins after finishing the level
@@ -231,8 +285,6 @@ class Player(Sprite):
                 self.finished = True
     
     def update(self):
-        # animate the player
-        self.animate()
         # reset acceleration and apply gravity
         self.acc = vec(0,PLAYER_GRAV)
         # check which keys are being pressed
@@ -262,8 +314,10 @@ class Player(Sprite):
         collide_with_walls(self, self.game.all_walls, 'x')
         # check for collisions in the y direction
         self.hit_rect.centery = self.pos.y
-        # reset jumping if the player has landed on a wall
-        if collide_with_walls(self, self.game.all_walls, 'y'):
+        # check whether the player has landed on a wall
+        self.grounded = collide_with_walls(self, self.game.all_walls, 'y')
+        # reset jumping if the player is standing on the ground
+        if self.grounded:
             self.jumping = False
         # make the sprite's rect match its hit rect
         self.rect.center = self.hit_rect.center
@@ -271,6 +325,38 @@ class Player(Sprite):
         self.check_portal()
         # check whether the player has collected any coins
         self.collect_coins()
+        # update the player's animation after movement and collisions
+        self.animate()
+
+# determine which normal and cracked textures a wall should use
+def get_wall_images(game, map_data, x, y):
+    # check whether the wall has an exposed upper surface
+    is_path = False
+    if y > 0:
+        if map_data[y - 1][x] in ('.', 'C', 'P', 'E'):
+            is_path = True
+    # randomly determine whether the wall should have moss
+    mossy = randint(1, 100) <= MOSS_CHANCE
+    # choose the appropriate path wall textures
+    if is_path:
+        if mossy:
+            normal_x = 192
+            cracked_x = 256
+        else:
+            normal_x = 160
+            cracked_x = 224
+    # choose the appropriate default wall textures
+    else:
+        if mossy:
+            normal_x = 64
+            cracked_x = 128
+        else:
+            normal_x = 32
+            cracked_x = 96
+    # load the normal and cracked wall images
+    normal_image = game.wall_sheet.get_image(normal_x, 0, TILESIZE, TILESIZE)
+    cracked_image = game.wall_sheet.get_image(cracked_x, 0, TILESIZE, TILESIZE)
+    return normal_image, cracked_image
 
 
 class Wall(Sprite):
@@ -279,10 +365,8 @@ class Wall(Sprite):
         self.groups = game.all_sprites, game.all_walls
         Sprite.__init__(self, self.groups)
         self.game = game
-        # load the normal and damaged wall images from the sprite sheet
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
-        self.image = self.spritesheet.get_image(192, 0, TILESIZE, TILESIZE)
-        self.hit_image = self.spritesheet.get_image(224, 0, TILESIZE, TILESIZE)
+        # choose the normal and cracked textures based on the wall type
+        self.image, self.hit_image = get_wall_images(self.game, self.game.map.data, x, y)
         self.hit = False
         self.rect = self.image.get_rect()
         # set the wall's position based on its tile on the map
@@ -299,9 +383,8 @@ class HUDTile(Sprite):
         self.groups = game.all_sprites
         Sprite.__init__(self, self.groups)
         self.game = game
-        # load the HUD tile visual from the spritesheet
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
-        self.image = self.spritesheet.get_image(320, 0, TILESIZE, TILESIZE)
+        # use the dark wall texture for the HUD
+        self.image = self.game.menu_tile
         self.rect = self.image.get_rect()
         # set the tile's position based on its tile on the map
         self.x = x * TILESIZE
@@ -316,28 +399,28 @@ class Particle(Sprite):
         self.groups = game.all_sprites, game.all_particles
         Sprite.__init__(self, self.groups)
         self.game = game
-        # create a small white square for the particle
+        # create a small gold square for the particle
         self.image = pg.Surface((TILESIZE//8, TILESIZE//8))
         self.image.fill(GOLD)
         self.rect = self.image.get_rect()
         # set a random velocity + starting pos for the particle
         self.vel = vec(randint(-180,180),randint(-180,180))
         self.pos = vec(x,y)
+        # position the particle at the coin when it is created
+        self.rect.center = self.pos
         self.speed = 0.75
-        # create a timer to keep track of how long the particle exists
-        self.countdown = Timer()
-        self.countdown.event_time = pg.time.get_ticks()
+        # save the active gameplay time when the particle is created
+        self.spawn_time = self.game.active_time
         print("particle initialized...")
 
     def update(self):
         # update the particle's pos based on its velocity
         self.pos += self.vel * self.speed * self.game.dt
-        # use the countdown to eliminate particles after 250 milliseconds
-        if pg.time.get_ticks() - self.countdown.event_time > 250:
+        # eliminate particles after 250 milliseconds of active gameplay
+        if self.game.active_time - self.spawn_time >= 250:
             self.kill()
         # make the particles rect match its new position
-        self.rect.x = self.pos.x
-        self.rect.y = self.pos.y
+        self.rect.center = self.pos
 
 class Coin(Sprite):
     def __init__(self, game, x, y):
@@ -345,38 +428,42 @@ class Coin(Sprite):
         self.groups = game.all_sprites, game.all_coins
         Sprite.__init__(self, self.groups)
         self.game = game
-        # load the sprite sheet and the coin's animation frames
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
+        # load the coin's animation frames
+        self.spritesheet = self.game.animation_sheet
         self.load_images()
-        # use the first coin as the starting image
-        self.image = self.idle_frames[0]
+        # calculate how long each animation frame lasts
+        self.frame_duration = 1000 / COIN_ANIMATION_FPS
+        # randomize the starting frame and animation timing
+        self.current_frame = randint(0, len(self.idle_frames) - 1)
+        self.animation_time = randint(0, int(self.frame_duration) - 1)
+        # display the randomly selected starting frame
+        self.image = self.idle_frames[self.current_frame]
         self.rect = self.image.get_rect()
         # set the coin's position based on its tile on the map
         self.pos = vec(x*TILESIZE, y*TILESIZE)
         self.rect.x = self.pos.x
         self.rect.y = self.pos.y
-        # set up the variables used for coin animation
-        self.last_update = 0
-        self.current_frame = 0
         print("coin initialized")
 
     def load_images(self):
-        # load the two frames used for the coin's animation
+        # load the four frames used for the coin's animation
         self.idle_frames = [
-            self.spritesheet.get_image(128, 0, TILESIZE, TILESIZE),
-            self.spritesheet.get_image(160, 0, TILESIZE, TILESIZE)
+            self.spritesheet.get_image(0, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(32, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(64, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(96, 0, TILESIZE, TILESIZE)
         ]
 
     def animate(self):
-        # get the current time so we can control the speed of the animation
-        now = pg.time.get_ticks()
-        # change to the next coin frame every 350 milliseconds
-        if now - self.last_update > 350:
-            self.last_update = now
+        # keep track of the time spent on the current frame
+        self.animation_time += self.game.animation_dt
+        # advance the animation when enough time has passed
+        while self.animation_time >= self.frame_duration:
+            self.animation_time -= self.frame_duration
             self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-            self.image = self.idle_frames[self.current_frame]
-            self.rect = self.image.get_rect()
-
+        # display the correct frame
+        self.image = self.idle_frames[self.current_frame]
+        
     def update(self):
         # animate the coin and keep it in the same position
         self.animate()
@@ -393,11 +480,16 @@ class Portal(Sprite):
             self.groups = game.all_sprites
         Sprite.__init__(self, self.groups)
         self.game = game
-        # load the spritesheet and the portal's animation frames
-        self.spritesheet = Spritesheet(path.join(self.game.img_dir, "sprite_sheet.png"))
+        # load the portal's animation frames
+        self.spritesheet = self.game.animation_sheet
         self.load_images()
-        # use the first portal frame as the starting image
-        self.image = self.idle_frames[0]
+        # calculate how long each animation frame lasts
+        self.frame_duration = 1000 / PORTAL_ANIMATION_FPS
+        # randomize the starting frame and animation timing
+        self.current_frame = randint(0, len(self.idle_frames) - 1)
+        self.animation_time = randint(0, int(self.frame_duration) - 1)
+        # display the randomly selected starting frame
+        self.image = self.idle_frames[self.current_frame]
         self.rect = self.image.get_rect()
         # set the portal's position based on its tile on the map
         self.vx, self.vy = 0,0
@@ -405,26 +497,26 @@ class Portal(Sprite):
         self.y = y*TILESIZE
         self.rect.x = self.x
         self.rect.y = self.y
-        # set up the variables used for portal animation
-        self.last_update = 0
-        self.current_frame = 0
         print("portal initialized...")
 
     def load_images(self):
-        # load the two frames used for the portal's animation
+        # load the four frames used for the portal's animation
         self.idle_frames = [
-            self.spritesheet.get_image(256, 0, TILESIZE, TILESIZE),
-            self.spritesheet.get_image(288, 0, TILESIZE, TILESIZE)
+            self.spritesheet.get_image(128, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(160, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(192, 0, TILESIZE, TILESIZE),
+            self.spritesheet.get_image(224, 0, TILESIZE, TILESIZE)
         ]
 
     def animate(self):
-        # get the current time so we can control the speed of the animation
-        now = pg.time.get_ticks()
-        # change to the next portal frame every 350 milliseconds
-        if now - self.last_update > 350:
-            self.last_update = now
+        # keep track of the time spent on the current frame
+        self.animation_time += self.game.animation_dt
+        # advance the animation when enough time has passed
+        while self.animation_time >= self.frame_duration:
+            self.animation_time -= self.frame_duration
             self.current_frame = (self.current_frame + 1) % len(self.idle_frames)
-            self.image = self.idle_frames[self.current_frame]
+        # display the correct frame
+        self.image = self.idle_frames[self.current_frame]
 
     def update(self):
         # animate the portal

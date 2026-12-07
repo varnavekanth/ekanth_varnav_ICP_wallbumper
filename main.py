@@ -11,6 +11,8 @@ from sprites import *
 from settings import *
 # import everything from utils so we can use that in our code here
 from utils import *
+# import randint to randomize the menu animations
+from random import randint
 
 '''
 Data types: boolean, JSON, strings, integers, floats, etc
@@ -46,6 +48,9 @@ class Game:
         self.running = True
         self.playing = True
         self.clock = pg.time.Clock()
+        # keep track of animation time during active gameplay
+        self.animation_dt = 0
+        self.active_time = 0
         self.high_score = 0
         self.score = 0
         # keep track of how many players are playing
@@ -114,22 +119,30 @@ class Game:
         self.sound_button = pg.Rect(WIDTH - 64, 24, 48, 48)
         # keep track of whether sound is enabled
         self.sound_on = True
-        # load the sprite sheet for the menu background
+        # create paths to the game and images folders
         self.game_dir = path.dirname(__file__)
         self.img_dir = path.join(self.game_dir, 'images')
-        self.spritesheet = Spritesheet(path.join(self.img_dir, "sprite_sheet.png"))
+        # load the four sprite sheets used in the game
+        self.player_sheet = Spritesheet(path.join(self.img_dir, "player_sprite_sheet.png"))
+        self.animation_sheet = Spritesheet(path.join(self.img_dir, "animation_sprite_sheet.png"))
+        self.button_sheet = Spritesheet(path.join(self.img_dir, "HUD_buttons_sprite_sheet.png"))
+        self.wall_sheet = Spritesheet(path.join(self.img_dir, "walls_sprite_sheet.png"))
         # use the HUD texture as the temporary menu background
-        self.menu_tile = self.spritesheet.get_image(320, 0, TILESIZE, TILESIZE)
+        self.menu_tile = self.wall_sheet.get_image(0, 0, TILESIZE, TILESIZE)
         # load the images used for the pause and sound buttons
-        self.pause_image = self.spritesheet.get_image(352, 0, TILESIZE, TILESIZE)
-        self.resume_image = self.spritesheet.get_image(384, 0, TILESIZE, TILESIZE)
-        self.sound_on_image = self.spritesheet.get_image(416, 0, TILESIZE, TILESIZE)
-        self.sound_off_image = self.spritesheet.get_image(448, 0, TILESIZE, TILESIZE)
+        self.pause_image = self.button_sheet.get_image(0, 0, TILESIZE, TILESIZE)
+        self.resume_image = self.button_sheet.get_image(32, 0, TILESIZE, TILESIZE)
+        self.sound_on_image = self.button_sheet.get_image(64, 0, TILESIZE, TILESIZE)
+        self.sound_off_image = self.button_sheet.get_image(96, 0, TILESIZE, TILESIZE)
         # scale the images to match the size of the HUD buttons
         self.pause_image = pg.transform.scale(self.pause_image, (48, 48))
         self.resume_image = pg.transform.scale(self.resume_image, (48, 48))
         self.sound_on_image = pg.transform.scale(self.sound_on_image, (48, 48))
         self.sound_off_image = pg.transform.scale(self.sound_off_image, (48, 48))
+        # keep track of the menu's independent animation time
+        self.menu_animation_time = 0
+        # generate the menu background when the game launches
+        self.load_menu_background()
         # load the saved high score before gameplay begins
         self.game_save_file = path.join(self.game_dir, "highscore.txt")
         try:
@@ -314,6 +327,9 @@ class Game:
                     # create player 2 if two player mode is selected
                     if self.player_count == 2:
                         self.player2 = Player(self, col, row, 2)
+        # prevent loading time from affecting the animations
+        self.animation_dt = 0
+        self.clock.tick()
 
     def next_level(self):
         # check if there is another level to load
@@ -335,11 +351,28 @@ class Game:
         while self.playing:
             # calculate the amount of time that passed since the last frame
             self.dt = self.clock.tick(FPS) / 1000
-            # check events, update the game, and draw the new frame
+            # only advance gameplay animation time while playing
+            if self.game_state == "playing":
+                self.animation_dt = self.dt * 1000
+            else:
+                self.animation_dt = 0
+            # check for keyboard and mouse events
             self.events()
             # stop updating the game if the player closed the window
             if not self.playing:
                 break
+            # check whether a non-gameplay menu is being displayed
+            if self.game_state in (
+                "start", "levels", "select_players",
+                "confirm_level", "missing_level",
+                "level_complete", "game_over"
+            ):
+                self.menu_animation_time += self.dt * 1000
+            # continue menu animations behind a completion screen popup
+            elif self.game_state == "confirm_menu":
+                if self.previous_state == "level_complete" or self.previous_state == "game_over":
+                    self.menu_animation_time += self.dt * 1000
+            # update the game and draw the new frame
             self.update()
             self.draw()
 
@@ -465,13 +498,76 @@ class Game:
         text_rect.midtop = (x,y)
         self.screen.blit(text_surface, text_rect)
 
+    def load_menu_background(self):
+        # create a surface for the stationary parts of the menu background
+        self.menu_background = pg.Surface((WIDTH, HEIGHT)).convert()
+        self.menu_background.fill(BGCOLOR)
+        # create a list to store the animated parts of the background
+        self.menu_animations = []
+        self.menu_walls = []
+        # create a transparent surface to darken the custom background
+        self.menu_shade = pg.Surface((WIDTH, HEIGHT), pg.SRCALPHA)
+        self.menu_shade.fill((0, 0, 0, 0))
+        # create a path to the menu background map
+        menu_file = path.join(self.game_dir, "menu_background.txt")
+        # use the dark HUD texture if the custom background does not exist
+        if not path.isfile(menu_file):
+            for y in range(0, HEIGHT, TILESIZE):
+                for x in range(0, WIDTH, TILESIZE):
+                    self.menu_walls.append((self.menu_tile, (x, y)))
+            return
+        # load the custom background map
+        menu_map = Map(menu_file)
+        # load the four coin animation frames
+        coin_frames = [
+            self.animation_sheet.get_image(i * TILESIZE, 0, TILESIZE, TILESIZE)
+            for i in range(4)
+        ]
+        # load the four portal animation frames
+        portal_frames = [
+            self.animation_sheet.get_image(i * TILESIZE, 0, TILESIZE, TILESIZE)
+            for i in range(4, 8)
+        ]
+        # go through every tile in the menu background map
+        for row, tiles in enumerate(menu_map.data):
+            for col, tile in enumerate(tiles):
+                # calculate the tile's position on the screen
+                position = (col * TILESIZE, row * TILESIZE)
+                # draw a default, mossy, or path wall
+                if tile == '1':
+                    image, hit_image = get_wall_images(self, menu_map.data, col, row)
+                    self.menu_walls.append((image, position))
+                # add a dark wall to the menu background
+                elif tile == 'H':
+                    self.menu_walls.append((self.menu_tile, position))
+                # add an independently animated coin
+                elif tile == 'C':
+                    duration = 1000 / COIN_ANIMATION_FPS
+                    offset = randint(0, int(duration * 4) - 1)
+                    self.menu_animations.append((coin_frames, position, duration, offset))
+                # add an independently animated portal
+                elif tile == 'E' or tile == 'P':
+                    duration = 1000 / PORTAL_ANIMATION_FPS
+                    offset = randint(0, int(duration * 4) - 1)
+                    self.menu_animations.append((portal_frames, position, duration, offset))
+        # darken the custom background so the menu is easier to read
+        self.menu_shade.fill((0, 0, 0, int(255 * MENU_DARKNESS / 100)))
+    
     def draw_menu_background(self):
-        # fill the background in case the texture has transparent pixels
-        self.screen.fill(BGCOLOR)
-        # repeat the same menu texture across the entire screen
-        for y in range (0, HEIGHT, TILESIZE):
-            for x in range(0, WIDTH, TILESIZE):
-                self.screen.blit(self.menu_tile, (x, y))
+        # draw the stationary parts of the menu background
+        self.screen.blit(self.menu_background, (0, 0))
+        # draw the individual wall textures
+        for image, position in self.menu_walls:
+            self.screen.blit(image, position)
+        # draw the animated parts of the menu background
+        for frames, position, duration, offset in self.menu_animations:
+            # calculate the current frame of the animation
+            frame = int((self.menu_animation_time + offset) / duration)
+            frame = frame % len(frames)
+            # display the correct animation frame
+            self.screen.blit(frames[frame], position)
+        # darken the background before drawing the menu
+        self.screen.blit(self.menu_shade, (0, 0))
 
     def draw_button(self, button, text, text_size=36, text_color=WHITE, hover=True):
         # check where the mouse is located
@@ -728,7 +824,7 @@ class Game:
 
     def check_score_flashes(self, old_score, old_score2, old_high_score):
         # get the current time
-        now = pg.time.get_ticks()
+        now = self.active_time
         # check if player 1 reached a multiple of 1000
         if self.score // 1000 > old_score // 1000:
             self.score_flash_start = now
@@ -746,6 +842,8 @@ class Game:
     def update(self):
         # only update sprites while the player is playing
         if self.game_state == "playing":
+            # advance the active gameplay clock
+            self.active_time += self.animation_dt
             # save the scores before updating the sprites
             old_score = self.score
             old_score2 = self.score2
@@ -774,7 +872,7 @@ class Game:
         if not flashing:
             return normal_color
         # determine how long the score has been flashing
-        elapsed = pg.time.get_ticks() - flash_start
+        elapsed = self.active_time - flash_start
         # flash gold twice before returning to the normal color
         if elapsed < 175:
             return GOLD
@@ -787,7 +885,7 @@ class Game:
 
     def update_score_flashes(self):
         # get the current time
-        now = pg.time.get_ticks()
+        now = self.active_time
         # stop player 1's flashing animation
         if now - self.score_flash_start >= 525:
             self.score_flashing = False
