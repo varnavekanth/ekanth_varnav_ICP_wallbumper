@@ -7,6 +7,7 @@ HEIGHT = 1024
 TITLE = "Dungeon Escape"
 TILESIZE = 32
 FPS = 30
+FONT_NAME = "VT323-Regular.ttf"
 
 # colors
 BGCOLOR = (70, 70, 70)
@@ -60,3 +61,26 @@ MOSS_CHANCE = 20
 
 # percentage by which the custom menu background is darkened
 MENU_DARKNESS = 35
+
+# scoring settings
+BASE_SCORE = 100000
+TIME_OFFSET = 20
+COIN_MULTIPLIER = 0.05
+
+# milestone animation settings
+TIMER_MILESTONE = 30
+COIN_MILESTONE = 10
+FLASH_INTERVAL = 175
+FLASH_COUNT = 3
+TIMER_FLASH_COLOR = ORANGE
+
+# level completion transition settings (in milliseconds)
+COMPLETION_DELAY = 1500
+IRIS_DURATION = 1600
+IRIS_HOLD = 700
+IRIS_FADE = 500
+
+# completion screen animation settings (in milliseconds)
+RESULTS_INTRO_DELAY = 500
+RESULTS_ANIMATION_INTERVAL = 800
+SKIP_INTERVAL = 500

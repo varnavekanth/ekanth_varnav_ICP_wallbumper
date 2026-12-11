@@ -78,6 +78,16 @@ class Player(Sprite):
         self.player_number = player_number
         # keep track of whether the player has reached the exit portal
         self.finished = False
+        # keep track of the player's level score calculation
+        self.base_score = 0
+        self.coin_multiplier = 1
+        self.level_score = 0
+        # keep track of the player's individual timer
+        self.timer_started = False
+        self.elapsed_time = 0
+        # keep track of the timer and coin milestone animations
+        self.timer_flash_start = None
+        self.coin_flash_start = None
         # load the player's animation frames
         self.spritesheet = self.game.player_sheet
         self.load_images()
@@ -114,6 +124,23 @@ class Player(Sprite):
         self.jump_key_held = False
         print("player initialized...")
 
+    def update_timer(self):
+        # stop updating the timer once the player has finished
+        if self.finished:
+            return
+        # start the timer when a movement key is first pressed
+        if not self.timer_started:
+            if self.movement_pressed:
+                self.timer_started = True
+            return
+        # save the previous time before advancing the timer
+        old_time = self.elapsed_time
+        self.elapsed_time += self.game.animation_dt
+        # check whether the timer crossed a milestone
+        milestone = TIMER_MILESTONE * 1000
+        if self.elapsed_time // milestone > old_time // milestone:
+            self.timer_flash_start = self.game.active_time
+    
     def get_keys(self):
         # reset the player's direction before checking which keys are pressed
         self.dir = "none"
@@ -267,15 +294,29 @@ class Player(Sprite):
                 # create particles at the coin's position
                 for i in range(10):
                     p = Particle(self.game, hits[0].rect.centerx, hits[0].rect.centery)
-                # add the number of coins collected to the player's coin count
+                # save the previous coin count before adding the collected coins
+                old_coins = self.coins
                 self.coins += len(hits)
+                # check whether the player crossed a coin milestone
+                if self.coins // COIN_MILESTONE > old_coins // COIN_MILESTONE:
+                    self.coin_flash_start = self.game.active_time
                 self.game.pickup_snd.play()
-                # increase the score of the player who collected the coins
-                if self.player_number == 1:
-                    self.game.score += 100 * len(hits)
-                else:
-                    self.game.score2 += 100 * len(hits)
 
+    def calculate_level_score(self):
+        # convert the player's completion time into seconds
+        seconds = self.elapsed_time / 1000
+        # calculate the base score using the player's time
+        self.base_score = BASE_SCORE / (seconds + TIME_OFFSET)
+        # increase the multiplier based on the coins collected
+        self.coin_multiplier = 1 + COIN_MULTIPLIER * self.coins
+        # multiply the base score by the coin multiplier
+        self.level_score = int(self.base_score * self.coin_multiplier)
+        # add the earned level score to the player's total score
+        if self.player_number == 1:
+            self.game.score += self.level_score
+        else:
+            self.game.score2 += self.level_score
+    
     def check_portal(self):
         # only check for portal collisions if the player hasn't finished yet
         if not self.finished:
@@ -283,12 +324,18 @@ class Player(Sprite):
             # mark the player as finished if they reach the exit portal
             if hits:
                 self.finished = True
+                # remember which exit portal the player reached
+                self.game.last_exit_rect = hits[0].rect.copy()
+                # calculate and award the player's level score
+                self.calculate_level_score()
     
     def update(self):
         # reset acceleration and apply gravity
         self.acc = vec(0,PLAYER_GRAV)
         # check which keys are being pressed
         self.get_keys()
+        # update the player's individual timer
+        self.update_timer()
         # apply stronger ground friction for quick stops and
         # weaker air friction to preserve momentum during jumps
         if self.jumping:
@@ -321,10 +368,10 @@ class Player(Sprite):
             self.jumping = False
         # make the sprite's rect match its hit rect
         self.rect.center = self.hit_rect.center
-        # check whether the player has reached the exit portal
-        self.check_portal()
         # check whether the player has collected any coins
         self.collect_coins()
+        # check whether the player has reached the exit portal
+        self.check_portal()
         # update the player's animation after movement and collisions
         self.animate()
 

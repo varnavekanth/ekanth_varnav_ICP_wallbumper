@@ -51,7 +51,17 @@ class Game:
         # keep track of animation time during active gameplay
         self.animation_dt = 0
         self.active_time = 0
-        self.high_score = 0
+        # keep track of the level completion transition
+        self.completion_start = None
+        self.last_exit_rect = None
+        # keep track of the score calculation animation
+        self.results_elapsed = 0
+        # keep track of double enter presses
+        self.last_enter_press = None
+        self.enter_held = False
+        # keep track of the high score for each game mode
+        self.high_score_single = 0
+        self.high_score_multi = 0
         self.score = 0
         # keep track of how many players are playing
         self.player_count = 1
@@ -60,16 +70,6 @@ class Game:
         self.level_start_score2 = 0
         # remember which screen opened the player selection popup
         self.mode_origin = "start"
-        # keep track of the score flashing animation
-        self.score_flash_start = 0
-        self.score_flashing = False
-        # keep track of whether the high score should also flash
-        self.high_score_flashing = False
-        # keep track of player 2's score flashing animation
-        self.score2_flash_start = 0
-        self.score2_flashing = False
-        # keep track of the high score's independent flashing animation
-        self.high_score_flash_start = 0
         # create a list of the levels in the game
         self.levels = ['level1.txt', 'level2.txt', 'level3.txt']
         # keep track of which level the player is on
@@ -143,20 +143,29 @@ class Game:
         self.menu_animation_time = 0
         # generate the menu background when the game launches
         self.load_menu_background()
-        # load the saved high score before gameplay begins
-        self.game_save_file = path.join(self.game_dir, "highscore.txt")
-        try:
-            with open(self.game_save_file, 'r') as file:
-                self.high_score = int(file.read())
-        except (FileNotFoundError, ValueError):
-            self.high_score = 0
+        # create paths to both high score files
+        self.single_save_file = path.join(self.game_dir, "highscore_single.txt")
+        self.multi_save_file = path.join(self.game_dir, "highscore_multi.txt")
+        # load the saved high score for each game mode
+        self.high_score_single = self.load_high_score(self.single_save_file)
+        self.high_score_multi = self.load_high_score(self.multi_save_file)
         # keep track of the score at the beginning of each level
         self.level_start_score = 0
 
+    def load_high_score(self, filename):
+        # read the saved high score from the file
+        try:
+            with open(filename, 'r') as file:
+                return int(file.read())
+        # create a new high score file if needed
+        except (FileNotFoundError, ValueError):
+            with open(filename, 'w') as file:
+                file.write("0")
+            return 0
+    
     def load_data(self, map):
         # get the folder that the game is located in
         self.game_dir = path.dirname(__file__)
-        self.game_save_file = path.join(self.game_dir, "highscore.txt")
         # create paths to the image and audio folders
         self.img_dir = path.join(self.game_dir, 'images')
         self.snd_dir = path.join(self.game_dir, 'audio')
@@ -168,20 +177,6 @@ class Game:
         self.apply_sound_settings()
         # load the map from the map file
         self.map = Map(path.join(self.game_dir, map))
-        # create the high score file if it does not already exist
-        try:
-            with open(self.game_save_file, 'x', encoding="utf-8") as file:
-                file.write("0")
-            print("file created successfully!")
-        except FileExistsError:
-            print("file already exists")
-        # read the saved high score from the file
-        with open(self.game_save_file, 'r') as file:
-            try:
-                self.high_score = int(file.read())
-            except:
-                # print a message if the high score cannot be read
-                print("high score not read...")
 
     def apply_sound_settings(self):
         # use the original sound volumes if sound is enabled
@@ -219,17 +214,6 @@ class Game:
         # display the player selection popup
         self.game_state = "select_players"
 
-    def reset_score_flashes(self):
-        # reset player 1's score animation
-        self.score_flashing = False
-        self.score_flash_start = 0
-        # reset player 2's score animation
-        self.score2_flashing = False
-        self.score2_flash_start = 0
-        # reset the high score animation
-        self.high_score_flashing = False
-        self.high_score_flash_start = 0
-
     def start_game(self, level=0, player_count=1):
         # reset both players' scores
         self.score = 0
@@ -238,8 +222,6 @@ class Game:
         self.player_count = player_count
         self.current_level = level
         self.game_completed = False
-        # reset all score flashing animations
-        self.reset_score_flashes()
         # load the selected level and begin gameplay
         self.new()
         self.game_state = "playing"
@@ -250,8 +232,6 @@ class Game:
         # remove the points both players earned during the current level
         self.score = self.level_start_score
         self.score2 = self.level_start_score2
-        # reset the score flashing animations
-        self.reset_score_flashes()
         # stop any sound effects currently playing
         pg.mixer.stop()
         # reload the current level
@@ -286,12 +266,15 @@ class Game:
         self.current_level = 0
         self.player_count = 1
         self.game_completed = False
-        # reset the score flashing animations
-        self.reset_score_flashes()
         # return to the game's start screen
         self.game_state = "start"
     
     def new(self):
+        # reset the level completion animations
+        self.completion_start = None
+        self.last_exit_rect = None
+        self.results_elapsed = 0
+        self.last_enter_press = None
         # load the map for the player's current level
         self.load_data(self.levels[self.current_level])
         # save both player scores before starting the level
@@ -335,7 +318,6 @@ class Game:
         # check if there is another level to load
         if self.current_level < len(self.levels) - 1:
             self.current_level += 1
-            self.reset_score_flashes()
             # load the next level and resume gameplay
             self.new()
             self.game_state = "playing"
@@ -358,16 +340,23 @@ class Game:
                 self.animation_dt = 0
             # check for keyboard and mouse events
             self.events()
+            # prevent time from advancing when gameplay is paused
+            if self.game_state != "playing":
+                self.animation_dt = 0
             # stop updating the game if the player closed the window
             if not self.playing:
                 break
             # check whether a non-gameplay menu is being displayed
             if self.game_state in (
-                "start", "levels", "select_players",
-                "confirm_level", "missing_level",
-                "level_complete", "game_over"
+                "start", "levels", "select_players", "confirm_level",
+                "missing_level", "level_complete", "game_over"
             ):
                 self.menu_animation_time += self.dt * 1000
+            # animate the menu background during the completion crossfade
+            elif self.game_state == "playing" and self.completion_start is not None:
+                elapsed = self.active_time - self.completion_start
+                if elapsed >= COMPLETION_DELAY + IRIS_DURATION + IRIS_HOLD:
+                    self.menu_animation_time += self.animation_dt
             # continue menu animations behind a completion screen popup
             elif self.game_state == "confirm_menu":
                 if self.previous_state == "level_complete" or self.previous_state == "game_over":
@@ -386,6 +375,26 @@ class Game:
         # return to the screen that opened the menu confirmation
         elif self.game_state == "confirm_menu": self.game_state = self.previous_state
     
+    def handle_enter_press(self):
+        # check whether the completion transition is playing
+        transition_playing = (self.game_state == "playing" and self.completion_start is not None)
+        # check whether the score calculation is still being revealed
+        results_playing = (self.game_state == "level_complete" and self.get_results_stage() < 4)
+        # ignore enter outside the completion animations
+        if not transition_playing and not results_playing:
+            self.last_enter_press = None
+            return
+        # get the current time of the enter press
+        now = pg.time.get_ticks()
+        # check whether enter was pressed twice within the skip interval
+        if self.last_enter_press is not None:
+            if now - self.last_enter_press <= SKIP_INTERVAL:
+                # skip the remaining transition and results animation
+                self.open_completion_screen(True)
+                return
+        # remember the first enter press
+        self.last_enter_press = now
+    
     def events(self):
         # look through all events that occur in the game
         for event in pg.event.get():
@@ -395,10 +404,23 @@ class Game:
                 self.playing = False
                 self.running = False
                 return
-            # check for the restart keyboard shortcuts
+            # check whether the enter key has been released
+            if event.type == pg.KEYUP:
+                if event.key == pg.K_RETURN:
+                    self.enter_held = False
+            # check for keyboard shortcuts
             if event.type == pg.KEYDOWN:
+                # check for the completion animation skip shortcut
+                if event.key == pg.K_RETURN:
+                    # prevent holding enter from counting as multiple presses
+                    if not self.enter_held:
+                        self.enter_held = True
+                        self.handle_enter_press()
+                    continue
                 # use escape to pause the game or close a popup
                 if event.key == pg.K_ESCAPE:
+                    # reset the completion animation skip detector
+                    self.last_enter_press = None
                     if self.game_state == "playing":
                         self.game_state = "paused"
                     elif self.game_state == "levels":
@@ -408,8 +430,8 @@ class Game:
                     continue
                 # only allow restarting during gameplay or while paused
                 if self.game_state == "playing" or self.game_state == "paused":
-                    # restart the current level when R or Enter is pressed
-                    if event.key == pg.K_r or event.key == pg.K_RETURN:
+                    # restart the current level when R or backslash is pressed
+                    if event.key == pg.K_r or event.key == pg.K_BACKSLASH:
                         self.restart_level()
                     # restart the entire game when G or slash is pressed
                     elif event.key == pg.K_g or event.key == pg.K_SLASH:
@@ -456,6 +478,7 @@ class Game:
                 # check the HUD buttons during gameplay
                 elif self.game_state == "playing":
                     if self.pause_button.collidepoint(event.pos):
+                        self.last_enter_press = None
                         self.game_state = "paused"
                     elif self.sound_button.collidepoint(event.pos):
                         self.toggle_sound()
@@ -478,18 +501,20 @@ class Game:
                         self.game_state = self.previous_state
                 # check the buttons on the level completion screen
                 elif self.game_state == "level_complete":
-                    if self.continue_button.collidepoint(event.pos):
-                        self.next_level()
-                    elif self.complete_menu_button.collidepoint(event.pos):
-                        self.open_menu_confirmation()
+                    # only allow the buttons to be clicked once they are visible
+                    if self.get_results_stage() >= 4:
+                        if self.continue_button.collidepoint(event.pos):
+                            self.next_level()
+                        elif self.complete_menu_button.collidepoint(event.pos):
+                            self.open_menu_confirmation()
                 # return to the start screen after completing the game
                 elif self.game_state == "game_over":
                     if self.back_button.collidepoint(event.pos):
                         self.open_menu_confirmation()
 
     def draw_text(self, text, size, color, x, y):
-        # find the impact font and create it at the given size
-        font_name = pg.font.match_font('impact')
+        # find the game's font and create it at the given size
+        font_name = path.join(self.game_dir, "fonts", FONT_NAME)
         font = pg.font.Font(font_name, size)
         # turn the text into a surface that pygame can draw
         text_surface = font.render(text, True, color)
@@ -581,7 +606,7 @@ class Game:
         pg.draw.rect(self.screen, color, button)
         pg.draw.rect(self.screen, WHITE, button, 2)
         # create the button's text
-        font_name = pg.font.match_font('impact')
+        font_name = path.join(self.game_dir, "fonts", FONT_NAME)
         font = pg.font.Font(font_name, text_size)
         text_surface = font.render(text, True, text_color)
         text_rect = text_surface.get_rect()
@@ -646,8 +671,9 @@ class Game:
         # draw the menu buttons
         self.draw_button(self.play_button, "PLAY", hover=hover)
         self.draw_button(self.levels_button, "LEVELS", hover=hover)
-        # display the saved high score
-        self.draw_text(f"HIGH SCORE: {self.high_score:06d}", 28, WHITE, WIDTH/2, 870)
+        # display the saved high score for each game mode
+        self.draw_text(f"1 PLAYER HIGH SCORE: {self.high_score_single:06d}", 28, WHITE, WIDTH/2, 825)
+        self.draw_text(f"2 PLAYER HIGH SCORE: {self.high_score_multi:06d}", 28, WHITE, WIDTH/2, 870)
 
     def draw_player_selection(self):
         # draw the appropriate screen behind the popup
@@ -732,44 +758,68 @@ class Game:
         self.draw_button(self.yes_button, "YES")
         self.draw_button(self.no_button, "NO")
 
+    def get_results_stage(self):
+        # wait before displaying the results
+        if self.results_elapsed < RESULTS_INTRO_DELAY:
+            return -1
+        # calculate the time since the results first appeared
+        elapsed = self.results_elapsed - RESULTS_INTRO_DELAY
+        # determine which part of the results animation is visible
+        stage = int(elapsed // RESULTS_ANIMATION_INTERVAL)
+        # prevent the animation from advancing beyond its final stage
+        return min(stage, 4)
+    
+    def draw_level_results(self, player, total_score, x, player_color):
+        # determine which part of the calculation should be visible
+        stage = self.get_results_stage()
+        # display the player's completion time and coins
+        self.draw_text(f"TIME: {self.format_time(player.elapsed_time)}", 30, WHITE, x, 280)
+        self.draw_text(f"COINS: {player.coins:06d}", 30, WHITE, x, 325)
+        # reveal the base score calculated from the player's time
+        if stage >= 1:
+            self.draw_text("TIME-BASED SCORE", 22, WHITE, x, 390)
+            self.draw_text(f"{player.base_score:.2f}", 40, WHITE, x, 420)
+        # reveal the coin multiplier
+        if stage >= 2:
+            self.draw_text("COIN MULTIPLIER", 22, WHITE, x, 480)
+            self.draw_text(f"x {player.coin_multiplier:.2f}", 40, GOLD, x, 510)
+        # reveal the multiplication line and level score
+        if stage >= 3:
+            pg.draw.line(self.screen, WHITE, (x - 125, 570), (x + 125, 570), 3)
+            self.draw_text(f"+{player.level_score:06d}", 42, GOLD, x, 585)
+        # reveal the player's cumulative score
+        if stage >= 4:
+            self.draw_text("TOTAL SCORE", 24, WHITE, x, 650)
+            self.draw_text(f"{total_score:06d}", 36, player_color, x, 680)
+    
     def draw_level_complete_screen(self):
         # draw the menu background
         self.draw_menu_background()
+        # wait before displaying the completion title and results
+        if self.get_results_stage() == -1:
+            return
         # display which level was completed
-        self.draw_text(f"LEVEL {self.current_level + 1} COMPLETE!", 48, WHITE, WIDTH/2, 160)
-        # calculate the score earned by player 1 during the level
-        level_score = self.score - self.level_start_score
-        # display the regular single player completion screen
+        self.draw_text(f"LEVEL {self.current_level + 1} COMPLETE!", 48, WHITE, WIDTH/2, 110)
+        # display the single player results
         if self.player_count == 1:
-            self.draw_text(f"LEVEL SCORE: +{level_score:06d}", 36, GOLD, WIDTH/2, 280)
-            self.draw_text(f"TOTAL SCORE: {self.score:06d}", 30, WHITE, WIDTH/2, 350)
-            # position the buttons for single player mode
-            self.continue_button.y = 440
-            self.complete_menu_button.y = 550
-        # display both players' scores in two player mode
+            self.draw_level_results(self.player, self.score, WIDTH/2, WHITE)
+        # display both players' results in multiplayer
         else:
-            # calculate the score earned by player 2 during the level
-            level_score2 = self.score2 - self.level_start_score2
-            # display player 2's scores on the left
-            self.draw_text("PLAYER 2", 40, PLAYER2_COLOR, WIDTH/4, 255)
-            self.draw_text("LEVEL SCORE", 26, WHITE, WIDTH/4, 335)
-            self.draw_text(f"+{level_score2:06d}", 40, GOLD, WIDTH/4, 375)
-            self.draw_text("TOTAL SCORE", 26, WHITE, WIDTH/4, 445)
-            self.draw_text(f"{self.score2:06d}", 40, PLAYER2_COLOR, WIDTH/4, 480)
-            # display player 1's scores on the right
-            self.draw_text("PLAYER 1", 40, PLAYER1_COLOR, WIDTH*3/4, 255)
-            self.draw_text("LEVEL SCORE", 26, WHITE, WIDTH*3/4, 335)
-            self.draw_text(f"+{level_score:06d}",40, GOLD, WIDTH*3/4, 375)
-            self.draw_text("TOTAL SCORE", 26, WHITE, WIDTH*3/4, 445)
-            self.draw_text(f"{self.score:06d}", 40, PLAYER1_COLOR, WIDTH*3/4, 480)
-            # move the buttons lower to make room for both scores
-            self.continue_button.y = 604
-            self.complete_menu_button.y = 714
+            # display player 2's results on the left
+            self.draw_text("PLAYER 2", 36, PLAYER2_COLOR, WIDTH/4, 215)
+            self.draw_level_results(self.player2, self.score2, WIDTH/4, PLAYER2_COLOR)
+            # display player 1's results on the right
+            self.draw_text("PLAYER 1", 36, PLAYER1_COLOR, WIDTH*3/4, 215)
+            self.draw_level_results(self.player, self.score, WIDTH*3/4, PLAYER1_COLOR)
+        # position the buttons below the score calculations
+        self.continue_button.y = 760
+        self.complete_menu_button.y = 870
         # only allow hover effects when no popup is open
         hover = self.game_state == "level_complete"
-        # draw the continue and menu buttons
-        self.draw_button(self.continue_button, "CONTINUE", hover=hover)
-        self.draw_button(self.complete_menu_button, "MAIN MENU", hover=hover)
+        # reveal the buttons once the score calculation is complete
+        if self.get_results_stage() >= 4:
+            self.draw_button(self.continue_button, "CONTINUE", hover=hover)
+            self.draw_button(self.complete_menu_button, "MAIN MENU", hover=hover)
 
     def draw_game_over_screen(self):
         # draw the menu background
@@ -807,141 +857,211 @@ class Game:
         self.draw_button(self.back_button, "RETURN TO HOME", 30, hover=self.game_state == "game_over")
 
     def get_high_score(self):
-        # find the highest individual score in the current game
+        # find the highest individual score in multiplayer
         if self.player_count == 2:
-            return max(self.high_score, self.score, self.score2)
+            return max(self.high_score_multi, self.score, self.score2)
+        # find the highest score in single player
         else:
-            return max(self.high_score, self.score)
+            return max(self.high_score_single, self.score)
     
     def save_high_score(self):
         # find the highest individual score
         new_high_score = self.get_high_score()
-        # save the score if it is higher than the previous high score
-        if new_high_score > self.high_score:
-            self.high_score = new_high_score
-            with open(self.game_save_file, 'w') as file:
-                file.write(str(self.high_score))
-
-    def check_score_flashes(self, old_score, old_score2, old_high_score):
-        # get the current time
-        now = self.active_time
-        # check if player 1 reached a multiple of 1000
-        if self.score // 1000 > old_score // 1000:
-            self.score_flash_start = now
-            self.score_flashing = True
-        # check if player 2 reached a multiple of 1000
+        # save the multiplayer high score
         if self.player_count == 2:
-            if self.score2 // 1000 > old_score2 // 1000:
-                self.score2_flash_start = now
-                self.score2_flashing = True
-        # check if the displayed high score reached a multiple of 1000
-        if self.get_high_score() // 1000 > old_high_score // 1000:
-            self.high_score_flash_start = now
-            self.high_score_flashing = True
+            if new_high_score > self.high_score_multi:
+                self.high_score_multi = new_high_score
+                with open(self.multi_save_file, 'w') as file:
+                    file.write(str(self.high_score_multi))
+        # save the single player high score
+        else:
+            if new_high_score > self.high_score_single:
+                self.high_score_single = new_high_score
+                with open(self.single_save_file, 'w') as file:
+                    file.write(str(self.high_score_single))
+    
+    def open_completion_screen(self, skip_animation=False):
+        # determine whether the score animation should be skipped
+        if skip_animation:
+            self.results_elapsed = RESULTS_INTRO_DELAY + RESULTS_ANIMATION_INTERVAL * 4
+        else:
+            self.results_elapsed = 0
+        # reset the completion transition
+        self.completion_start = None
+        # reset the double enter detector if the animation was skipped
+        if skip_animation:
+            self.last_enter_press = None
+        # display the completed level's score calculation
+        self.game_state = "level_complete"
     
     def update(self):
         # only update sprites while the player is playing
         if self.game_state == "playing":
             # advance the active gameplay clock
             self.active_time += self.animation_dt
-            # save the scores before updating the sprites
-            old_score = self.score
-            old_score2 = self.score2
-            old_high_score = self.get_high_score()
             # update all sprites, including both players
             self.all_sprites.update()
-            # check if any of the scores reached a multiple of 1000
-            self.check_score_flashes(old_score, old_score2, old_high_score)
             # check whether all active players have finished the level
             level_finished = self.player.finished
             if self.player_count == 2:
                 level_finished = self.player.finished and self.player2.finished
-            # complete the level once all players have reached the portal
+            # begin the completion transition once everyone has finished
             if level_finished:
-                # save any new high score
-                self.save_high_score()
-                # check if the players have completed the final level
-                if self.current_level == len(self.levels) - 1:
-                    self.game_completed = True
-                    self.game_state = "game_over"
-                else:
-                    self.game_state = "level_complete"
+                if self.completion_start is None:
+                    self.completion_start = self.active_time
+                    # save any new high score
+                    self.save_high_score()
+                # calculate how long the transition has been playing
+                elapsed = self.active_time - self.completion_start
+                # calculate the total duration of the transition
+                duration = COMPLETION_DELAY + IRIS_DURATION + IRIS_HOLD + IRIS_FADE
+                # display the results once the transition finishes
+                if elapsed >= duration:
+                    self.open_completion_screen()
+        # advance the score calculation animation
+        elif self.game_state == "level_complete":
+            duration = RESULTS_INTRO_DELAY + RESULTS_ANIMATION_INTERVAL * 4
+            if self.results_elapsed < duration:
+                self.results_elapsed += self.dt * 1000
+                self.results_elapsed = min(self.results_elapsed, duration)
 
-    def get_flash_color(self, flashing, flash_start, normal_color):
-        # use the normal color if the score isn't flashing
-        if not flashing:
+    def get_flash_color(self, flash_start, normal_color, flash_color):
+        # use the normal color if no milestone has been reached
+        if flash_start is None:
             return normal_color
-        # determine how long the score has been flashing
+        # determine how long the animation has been flashing
         elapsed = self.active_time - flash_start
-        # flash gold twice before returning to the normal color
-        if elapsed < 175:
-            return GOLD
-        elif elapsed < 350:
-            return normal_color
-        elif elapsed < 525:
-            return GOLD
-        else:
-            return normal_color
+        # calculate which part of the flashing animation is active
+        interval = int(elapsed // FLASH_INTERVAL)
+        # alternate between the flash color and the normal color
+        if interval < FLASH_COUNT * 2:
+            if interval % 2 == 0:
+                return flash_color
+        return normal_color
 
-    def update_score_flashes(self):
-        # get the current time
-        now = self.active_time
-        # stop player 1's flashing animation
-        if now - self.score_flash_start >= 525:
-            self.score_flashing = False
-        # stop player 2's flashing animation
-        if now - self.score2_flash_start >= 525:
-            self.score2_flashing = False
-        # stop the high score's flashing animation
-        if now - self.high_score_flash_start >= 525:
-            self.high_score_flashing = False
-    
+    def format_time(self, elapsed_time):
+        # convert milliseconds into minutes, seconds, and hundredths
+        hundredths = int(elapsed_time // 10)
+        minutes = hundredths // 6000
+        seconds = (hundredths // 100) % 60
+        hundredths = hundredths % 100
+        # format the timer as MM:SS.ss
+        return f"{minutes:02d}:{seconds:02d}.{hundredths:02d}"
+
+    def get_timer_color(self, player):
+        # keep the timer gold after the player finishes
+        if player.finished:
+            return GOLD
+        # flash orange when the player reaches a time milestone
+        return self.get_flash_color(player.timer_flash_start, WHITE, TIMER_FLASH_COLOR)
+
+    def get_coin_color(self, player):
+        # keep the coin count gold after the player finishes
+        if player.finished:
+            return GOLD
+        # flash gold when the player reaches a coin milestone
+        return self.get_flash_color(player.coin_flash_start, WHITE, GOLD)
+
+    def draw_player_hud(self, player, x, player_color):
+        # determine the timer and coin colors
+        timer_color = self.get_timer_color(player)
+        coin_color = self.get_coin_color(player)
+        # display whether the player has finished
+        if player.finished:
+            self.draw_text(f"P{player.player_number} FINISHED!", 21, player_color, x, 5)
+        else:
+            self.draw_text(f"PLAYER {player.player_number}", 21, player_color, x, 5)
+        # display the player's timer and coin count
+        self.draw_text(self.format_time(player.elapsed_time), 28, timer_color, x, 30)
+        self.draw_text(f"COINS: {player.coins:06d}", 21, coin_color, x, 65)
+
     def draw_hud(self):
-        # check if any of the score animations have finished
-        self.update_score_flashes()
         # draw the pause and sound buttons
         self.draw_pause_button()
         self.draw_sound_button()
-        # determine the flashing color of the high score
-        high_score_color = self.get_flash_color(self.high_score_flashing, self.high_score_flash_start, WHITE)
-        # draw the regular HUD in single player mode
+        # draw the single player HUD
         if self.player_count == 1:
-            # determine the flashing color of the score
-            score_color = self.get_flash_color(self.score_flashing, self.score_flash_start, WHITE)
-            # display the level, high score, and current score
-            self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, 165, 32)
-            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 24, high_score_color, WIDTH/2, 32)
-            self.draw_text(f"SCORE: {self.score:06d}", 24, score_color, 635, 32)
-        # draw the multiplayer HUD in two player mode
+            # determine the timer and coin colors
+            timer_color = self.get_timer_color(self.player)
+            coin_color = self.get_coin_color(self.player)
+            # display the high score on the left
+            self.draw_text("HIGH SCORE", 22, WHITE, 175, 15)
+            self.draw_text(f"{self.get_high_score():06d}", 30, WHITE, 175, 44)
+            # display the level number and timer in the middle
+            self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, WIDTH/2, 12)
+            self.draw_text(self.format_time(self.player.elapsed_time), 32, timer_color, WIDTH/2, 42)
+            # display the coin count on the right
+            self.draw_text("COINS", 22, WHITE, 625, 15)
+            self.draw_text(f"{self.player.coins:06d}", 30, coin_color, 625, 44)
+        # draw the multiplayer HUD
         else:
-            # determine the flashing color of player 1's score
-            score_color = self.get_flash_color(self.score_flashing, self.score_flash_start, PLAYER1_COLOR)
-            # determine the flashing color of player 2's score
-            score2_color = self.get_flash_color(self.score2_flashing, self.score2_flash_start, PLAYER2_COLOR)
-            # display player 2's score on the left
-            # indicate whether player 2 has finished the level
-            if self.player2.finished:
-                self.draw_text("P2 FINISHED!", 21, GOLD, 175, 15)
-            else:
-                self.draw_text("PLAYER 2 SCORE:", 21, PLAYER2_COLOR, 175, 15)
-            self.draw_text(f"{self.score2:06d}", 28, score2_color, 175, 42)
+            # display player 2 on the left
+            self.draw_player_hud(self.player2, 175, PLAYER2_COLOR)
             # display the level number and high score in the middle
             self.draw_text(f"LEVEL: {self.current_level + 1}", 24, WHITE, WIDTH/2, 12)
-            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 22, high_score_color, WIDTH/2, 49)
-            # display player 1's score on the right
-            # indicate whether player 1 has finished the level
-            if self.player.finished:
-                self.draw_text("P1 FINISHED!", 21, GOLD, 625, 15)
-            else:
-                self.draw_text("PLAYER 1 SCORE:", 21, PLAYER1_COLOR, 625, 15)
-            self.draw_text(f"{self.score:06d}", 28, score_color, 625, 42)
+            self.draw_text(f"HIGH SCORE: {self.get_high_score():06d}", 22, WHITE, WIDTH/2, 49)
+            # display player 1 on the right
+            self.draw_player_hud(self.player, 625, PLAYER1_COLOR)
 
+    def draw_completion_transition(self):
+        # do not draw the transition before everyone has finished
+        if self.completion_start is None:
+            return
+        # calculate the time since the completion delay ended
+        elapsed = self.active_time - self.completion_start
+        elapsed -= COMPLETION_DELAY
+        # leave the entire screen visible during the initial delay
+        if elapsed < 0:
+            return
+        # calculate how far the iris animation has progressed
+        progress = min(1, elapsed / IRIS_DURATION)
+        # gradually slow down the animation as it approaches the portal
+        progress = 1 - (1 - progress) ** 2
+        # determine the size of the final 2x2 tile opening
+        opening_size = TILESIZE * 2
+        # find the position of the portal's tile
+        target_x = self.last_exit_rect.x
+        target_y = self.last_exit_rect.y
+        # prevent the final opening from extending outside the screen
+        target_x = max(0, min(target_x, WIDTH - opening_size))
+        target_y = max(0, min(target_y, HEIGHT - opening_size))
+        # calculate the four edges of the shrinking opening
+        left = int(target_x * progress)
+        top = int(target_y * progress)
+        right = int(WIDTH + (target_x + opening_size - WIDTH) * progress)
+        bottom = int(HEIGHT + (target_y + opening_size - HEIGHT) * progress)
+        # cover the area above the opening
+        pg.draw.rect(self.screen, BLACK, (0, 0, WIDTH, top))
+        # cover the area below the opening
+        pg.draw.rect(self.screen, BLACK, (0, bottom, WIDTH, HEIGHT - bottom))
+        # cover the area to the left of the opening
+        pg.draw.rect(self.screen, BLACK, (0, top, left, bottom - top))
+        # cover the area to the right of the opening
+        pg.draw.rect(self.screen, BLACK, (right, top, WIDTH - right, bottom - top))
+        # check whether the screen should fade into the menu background
+        fade_elapsed = elapsed - IRIS_DURATION - IRIS_HOLD
+        if fade_elapsed > 0:
+            # calculate the opacity of the menu background
+            opacity = min(255, int(255 * fade_elapsed / IRIS_FADE))
+            # save the current gameplay screen
+            gameplay_screen = self.screen.copy()
+            # draw the existing animated menu background
+            self.draw_menu_background()
+            # save the menu background and apply transparency
+            menu_screen = self.screen.copy()
+            menu_screen.set_alpha(opacity)
+            # draw the menu background over the gameplay screen
+            self.screen.blit(gameplay_screen, (0, 0))
+            self.screen.blit(menu_screen, (0, 0))
+    
     def draw_game(self):
         # draw the background and all sprites
         self.screen.fill(BGCOLOR)
         self.all_sprites.draw(self.screen)
         # draw the HUD on top of the sprites
         self.draw_hud()
+        # draw the level completion transition over the game
+        self.draw_completion_transition()
 
     def draw(self):
         # draw the correct screen based on the current game state
